@@ -1,38 +1,59 @@
-name: Create Release
+name: Publish Satan1c Release
 
 on:
   push:
-    tags:
-      - 'v*'
+    branches:
+      - satan1c
+    paths:
+      - __init__.py
+      - .github/workflows/release.yml
 
 permissions:
   contents: write
 
+concurrency:
+  group: satan1c-release
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: ubuntu-latest
-
     steps:
-    - name: Checkout repository
-      uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-    - name: Move contents to XXMITools folder
-      run: |
-        mkdir XXMITools
-        shopt -s extglob
-        mv !(XXMITools) XXMITools
+      - name: Package and publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          version=$(python3 - <<'PY'
+          import ast
+          from pathlib import Path
 
-    - name: Create zip of repository
-      run: zip -r XXMITools_${{ github.ref_name }}.zip XXMITools
+          for node in ast.parse(Path("__init__.py").read_text()).body:
+              if isinstance(node, ast.Assign) and any(
+                  isinstance(target, ast.Name) and target.id == "bl_info"
+                  for target in node.targets
+              ):
+                  version = ast.literal_eval(node.value)["version"]
+                  if len(version) != 3 or any(type(i) is not int or i < 0 for i in version):
+                      raise SystemExit("Expected three nonnegative version integers")
+                  print("v" + ".".join(map(str, version)))
+                  break
+          else:
+              raise SystemExit("Missing bl_info")
+          PY
+          )
 
-    - name: Create Release
-      uses: softprops/action-gh-release@v2
-      with:
-        files: XXMITools_${{ github.ref_name }}.zip
-        name: Release ${{ github.ref_name }}
-        body: |
-          See the [changelog](https://github.com/${{ github.repository }}/commits/${{ github.ref_name }}) for details.
-        draft: false
-        prerelease: false
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          tag="satan1c-$version"
+          if gh release view "$tag" --json tagName >/dev/null 2>&1; then
+            exit 0
+          fi
+
+          archive="XXMITools_$tag.zip"
+          git archive --format=zip --prefix=XXMITools/ -o "$archive" HEAD \
+            __init__.py addon_updater.py addon_updater_ops.py auto_load.py libs migoto templates README.md
+          gh release create "$tag" "$archive" --target "$GITHUB_SHA" --title "$version" --generate-notes

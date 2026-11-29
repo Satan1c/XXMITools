@@ -1246,23 +1246,14 @@ def skip_tag_function(self, tag):
     if self.invalid_updater:
         return False
 
-    # ---- write any custom code here, return true to disallow version ---- #
-    #
-    # # Filter out e.g. if 'beta' is in name of release
-    # if 'beta' in tag.lower():
-    # 	return True
-    # ---- write any custom code above, return true to disallow version --- #
+    name = tag.get("name", "")
+    if tag.get("tag_name") != f"satan1c-{name}":
+        return True
+    if tag.get("draft") or tag.get("prerelease") or not select_link_function(self, tag):
+        return True
 
-    if self.include_branches:
-        for branch in self.include_branch_list:
-            if tag["name"].lower() == branch:
-                return False
-
-    # Function converting string to tuple, ignoring e.g. leading 'v'.
-    # Be aware that this strips out other text that you might otherwise
-    # want to be kept and accounted for when checking tags (e.g. v1.1a vs 1.1b)
-    tupled = self.version_tuple_from_text(tag["name"])
-    if not isinstance(tupled, tuple):
+    tupled = self.version_tuple_from_text(name)
+    if len(tupled) != 3:
         return True
 
     # Select the min tag version - change tuple accordingly.
@@ -1282,32 +1273,16 @@ def skip_tag_function(self, tag):
 
 
 def select_link_function(self, tag):
-    """Only customize if trying to leverage "attachments" in *GitHub* releases.
+    asset_name = f'XXMITools_{tag["tag_name"]}.zip'
+    return next(
+        (
+            asset["browser_download_url"]
+            for asset in tag.get("assets", ())
+            if asset["name"] == asset_name
+        ),
+        None,
+    )
 
-    A way to select from one or multiple attached downloadable files from the
-    server, instead of downloading the default release/tag source code.
-    """
-
-    # -- Default, universal case (and is the only option for GitLab/Bitbucket)
-    link = tag["zipball_url"]
-
-    # -- Example: select the first (or only) asset instead source code --
-    # if "assets" in tag and "browser_download_url" in tag["assets"][0]:
-    # 	link = tag["assets"][0]["browser_download_url"]
-
-    # -- Example: select asset based on OS, where multiple builds exist --
-    # # not tested/no error checking, modify to fit your own needs!
-    # # assume each release has three attached builds:
-    # #		release_windows.zip, release_OSX.zip, release_linux.zip
-    # # This also would logically not be used with "branches" enabled
-    # if platform.system() == "Darwin": # ie OSX
-    # 	link = [asset for asset in tag["assets"] if 'OSX' in asset][0]
-    # elif platform.system() == "Windows":
-    # 	link = [asset for asset in tag["assets"] if 'windows' in asset][0]
-    # elif platform.system() == "Linux":
-    # 	link = [asset for asset in tag["assets"] if 'linux' in asset][0]
-
-    return link
 
 
 # -----------------------------------------------------------------------------
@@ -1334,10 +1309,10 @@ def register():
         return
     updater.clear_state()  # Clear internal vars, avoids reloading oddities.
     updater.engine = "Github"
-    updater.user = "leotorrez"
+    updater.user = "Satan1c"
     updater.repo = "XXMITools"
     # updater.addon = # define at top of module, MUST be done first
-    updater.website = "https://github.com/leotorrez/XXMITools/releases"
+    updater.website = "https://github.com/Satan1c/XXMITools/releases"
     updater.subfolder_path = ""
     updater.current_version = bl_info["version"]
     updater.verbose = True  # make False for production default
@@ -1345,9 +1320,8 @@ def register():
     updater.backup_ignore_patterns = ["__pycache__"]
     updater.overwrite_patterns = ["*.png", "*.jpg", "README.md", "LICENSE.txt", "*.ini", "*.j2"]
     updater.remove_pre_update_patterns = ["*.py", "*.pyc"]
-    updater.include_branches = True
+    updater.include_branches = False
     updater.use_releases = True
-    updater.include_branch_list = ["main"]  # None is the equivalent = ['master']
     updater.manual_only = False
 
     # Used for development only, "pretend" to install an update to test
