@@ -33,6 +33,8 @@ class NumpyMesh:
         ib_path: Path | None = None,
         fmt_path: Path | None = None,
         use_binary: bool = False,
+        *,
+        deltas_path: Path | None = None,
     ) -> "NumpyMesh":
         # Make migoto format from fmt file or txt files
         if migoto_format is None:
@@ -78,6 +80,14 @@ class NumpyMesh:
                     ib_bytes = ib.read()
 
             if vb_bytes is not None or ib_bytes is not None:
+                if vb_bytes is not None and deltas_path is not None:
+                    vb_bytes = NumpyBuffer.expand_sk_bytes(
+                        migoto_format.vb_layout,
+                        migoto_format.sk_counts,
+                        migoto_format.sk_offsets,
+                        vb_bytes,
+                        deltas_path.read_bytes(),
+                    )
                 return cls.from_bytes(migoto_format, vb_bytes, ib_bytes)
 
         if vb_path is None or ib_path is None:

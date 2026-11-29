@@ -1047,9 +1047,9 @@ class ImportXXMIDump(Operator, ImportHelper, IOOBJOrientationHelper):
     bl_label = "Import XXMI dump folder"
     bl_options = {"PRESET", "UNDO"}
 
-    filename_ext = ".txt;.fmt;.buf"
+    filename_ext = ".txt;.fmt"
     filter_glob: StringProperty(
-        default="*.buf;*.txt;*.fmt",
+        default="*.txt;*.fmt",
         options={"HIDDEN"},
     )
 
@@ -1092,7 +1092,7 @@ class ImportXXMIDump(Operator, ImportHelper, IOOBJOrientationHelper):
 
     def sync_settings_to_preset(self, context):
         """Triggered when the USER changes a checkbox or axis."""
-        if self.block_update:
+        if self.block_update or self.simple_mode:
             return  # Stops circular updates
         if (
             self.flip_texcoord_v is True
@@ -1182,6 +1182,17 @@ class ImportXXMIDump(Operator, ImportHelper, IOOBJOrientationHelper):
         name="Create Collections",
         description="Creates collections to match the exported object for merging purposes. ie: Objects within said collection will be merged to that in game object for export.",
         default=False,
+    )
+
+    properties_container: EnumProperty(
+        name="Custom Properties",
+        description="Where to keep the custom properties required for export",
+        items=[
+            ("NONE", "None", "Keep custom properties on imported meshes"),
+            ("EMPTY_MESHES", "Empty meshes", "Keep custom properties on emptied copies of dump meshes in a separate collection, imported meshes are placed in their part collections"),
+            ("COLLECTIONS", "Collections", "Keep custom properties on part collections. Properties set on a mesh override those of its collection on export"),
+        ],
+        default="COLLECTIONS",
     )
 
     load_related: BoolProperty(
@@ -1295,25 +1306,41 @@ class ImportXXMIDump(Operator, ImportHelper, IOOBJOrientationHelper):
             else:
                 vb_so_map = find_stream_output_vertex_buffers(fa_log)
 
-        files = set()
+        selected = [entry.name for entry in self.files if entry.name]
+        if not selected:
+            selected = [os.path.basename(self.filepath)] if self.filepath else []
+        if not selected:
+            raise Fatal("No files selected")
+
+        text_files = []
+        for filename in selected:
+            fmt_path = Path(dirname) / filename
+            if fmt_path.suffix.lower() != ".fmt":
+                text_files.append(filename)
+                continue
+
+            vb_path = fmt_path.with_name(fmt_path.stem + "-vb.buf")
+            ib_path = fmt_path.with_name(fmt_path.stem + "-ib.buf")
+            for path in (vb_path, ib_path):
+                if not path.is_file():
+                    raise Fatal(f"Missing companion buffer: {path.name}")
+            ret.add(ImportPaths((str(vb_path),), str(ib_path), True, None))
+
+        files = set(text_files)
         if load_related:
-            for filename in self.files:
-                match = buffer_pattern.search(filename.name)
+            for filename in text_files:
+                match = buffer_pattern.search(filename)
                 if match is None or not match.group("hash"):
                     continue
                 paths = glob(
                     os.path.join(
-                        dirname, "*%s*.txt" % filename.name[match.start() : match.end()]
+                        dirname, "*%s*.txt" % filename[match.start() : match.end()]
                     )
                 )
-                files.update([os.path.basename(x) for x in paths])
-        if not files:
-            files = [x.name for x in self.files]
-            if files == [""]:
-                raise Fatal("No files selected")
+                files.update(os.path.basename(path) for path in paths)
 
         done = set()
-        for filename in files:
+        for filename in sorted(files):
             if filename in done:
                 continue
             match = buffer_pattern.search(filename)
@@ -1451,6 +1478,7 @@ class ImportXXMIDump(Operator, ImportHelper, IOOBJOrientationHelper):
                 flip_normal=self.flip_normal,
                 create_materials=self.create_materials,
                 create_collections=self.create_collections,
+                properties_container=self.properties_container,
                 load_related=self.load_related,
                 load_related_so_vb=self.load_related_so_vb,
                 load_buf=self.load_buf,
@@ -1469,9 +1497,13 @@ class ImportXXMIDump(Operator, ImportHelper, IOOBJOrientationHelper):
             )
             importer = ObjectImporter()
             importer.import_object(self, context, cfg)
+            if self.create_materials and context.screen is not None:
+                for area in context.screen.areas:
+                    if area.type == "VIEW_3D":
+                        area.spaces.active.shading.type = "MATERIAL"
             xxmi: XXMIProperties = context.scene.xxmi
             if xxmi.dump_path == "":
-                hash_json_path = Path(self.filepath).parent / "hash.json"
+                hash_json_path = Path(os.path.dirname(self.filepath)) / "hash.json"
                 if hash_json_path.exists():
                     xxmi.dump_path = str(hash_json_path.parent)
             if xxmi.game == "" and self.game != "":

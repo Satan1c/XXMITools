@@ -3,6 +3,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import bmesh
 import bpy
 from bpy.types import Collection, Context, Mesh, Object, Operator
 from bpy_extras.io_utils import axis_conversion
@@ -22,6 +23,7 @@ class ImporterOptions:
     flip_normal: bool = False
     create_materials: bool = False
     create_collections: bool = False
+    properties_container: str = "NONE"
     load_related: bool = False
     load_related_so_vb: bool = False
     load_buf: bool = True
@@ -86,8 +88,23 @@ def _component_name_from_paths(paths: ImportPaths) -> str:
     return "unamed"
 
 
+def _split_parts(
+    paths: ImportPaths,
+) -> list[tuple[str, ImportPaths, MigotoFormat | None]]:
+    name = _component_name_from_paths(paths)
+    fmt_path = _extract_path(paths.vb_paths[0]).parent / (name + ".fmt")
+    if not fmt_path.is_file():
+        return [(name, paths, None)]
+    with open(fmt_path) as fmt_file:
+        formats = MigotoFormat.from_multi_fmt_file(fmt_file)
+    return [(name + chr(ord("A") + i), paths, f) for i, f in enumerate(formats)]
+
+
 class ObjectImporter:
     def import_object(self, operator: Operator, context: Context, cfg):
+        if not cfg.import_paths:
+            raise Fatal("No matching vertex and index buffers found")
+
         # Extract the first path, handling both string and tuple formats
         first_import_path = next(iter(cfg.import_paths))
         first_vb_path = _extract_path(first_import_path.vb_paths[0])
@@ -125,19 +142,20 @@ class ObjectImporter:
         imported_objects: list[Object] = []
 
         # We use lists to ensure the order is kept
-        grouped_paths: dict[str, list[ImportPaths]] = {}
+        grouped_paths: dict[str, list[tuple[ImportPaths, MigotoFormat | None]]] = {}
+        entries = [e for p in cfg.import_paths for e in _split_parts(p)]
         if cfg.merge_meshes and hash_json_data is not None:
             for component in hash_json_data.components:
                 # TODO: Either reimplement this section as traditional import dealt with merged meshes or
                 # at the very least remove dependency on hash.json/dump folder for framedump meshes to be efectively imported
                 fullname: str = component.fullname
-                result: list[ImportPaths] = []
+                result: list[tuple[ImportPaths, MigotoFormat | None]] = []
                 for part in component.parts:
                     part_result = next(
                         (
-                            paths
-                            for paths in cfg.import_paths
-                            if _component_name_from_paths(paths) == part.fullname
+                            (paths, fmt)
+                            for part_name, paths, fmt in entries
+                            if part_name == part.fullname
                         ),
                         None,
                     )
@@ -146,11 +164,10 @@ class ObjectImporter:
                 if len(result) > 0:
                     grouped_paths[fullname] = result
         else:
-            for paths in cfg.import_paths:
-                fullname: str = _component_name_from_paths(paths)
+            for fullname, paths, fmt in entries:
                 if fullname not in grouped_paths:
                     grouped_paths[fullname] = []
-                grouped_paths[fullname].append(paths)
+                grouped_paths[fullname].append((paths, fmt))
 
         for fullname, paths in grouped_paths.items():
             obj: Object = self.import_component(
@@ -171,7 +188,7 @@ class ObjectImporter:
         self,
         operator: Operator,
         cfg: ImporterOptions,
-        paths: list[ImportPaths],
+        paths: list[tuple[ImportPaths, MigotoFormat | None]],
         hash_json_data: HashJsonData | None,
         name: str,
         axis_forward="Y",
@@ -181,38 +198,52 @@ class ObjectImporter:
         numpy_mesh_group: NumpyMeshGroup = NumpyMeshGroup()
 
         migoto_format: MigotoFormat | None | int = -1
-        for p in paths:
-            vb_paths, ib_path, _, _ = p
+        for p, part_format in paths:
+            vb_paths, ib_path, use_bin, _ = p
             # Extract text path from either string or (binary, text) tuple
             vb_path: Path = _extract_path(vb_paths[0])
             ib_path: Path = _extract_path(ib_path)
             fmt_path: Path = vb_path.with_suffix(".fmt")
-            migoto_format: MigotoFormat = MigotoFormat.from_paths(
-                fmt_path, ib_path, vb_path
+            migoto_format = part_format or MigotoFormat.from_paths(
+                fmt_path, vb_path, ib_path
             )
             if migoto_format.vb_layout is None or migoto_format.format is None:
                 raise Fatal(
                     f"Specified .fmt file for {fmt_path.stem} is missing vertex buffer layout!",
                 )
-            if len(cfg.semantic_remap) > 0:
-                new_layout = migoto_format.vb_layout.generate_remapped_layout(
+
+            deltas_path = None
+            if part_format is not None and use_bin:
+                component = _component_name_from_paths(p)
+                candidate = vb_path.with_name(component + "-SKDeltas.buf")
+                if candidate.is_file():
+                    deltas_path = candidate
+                    try:
+                        migoto_format.add_binary_shapekey_elements()
+                    except ValueError as error:
+                        raise Fatal(f"{candidate.name}: {error}") from error
+
+            mesh_format = migoto_format
+            if cfg.semantic_remap:
+                mesh_format = copy.deepcopy(migoto_format)
+                mesh_format.vb_layout = migoto_format.vb_layout.generate_remapped_layout(
                     cfg.semantic_remap
                 )
-                print(new_layout)
-                new_format = copy.deepcopy(migoto_format)
-                new_format.vb_layout = new_layout
-                # TODO: Add proper handling for framedump meshes to be imported
-                numpy_mesh_group.add_mesh(
-                    NumpyMesh.from_paths(
-                        new_format, vb_path, ib_path, fmt_path, cfg.load_buf
-                    )
-                )
-            else:
-                numpy_mesh_group.add_mesh(
-                    NumpyMesh.from_paths(
-                        migoto_format, vb_path, ib_path, fmt_path, cfg.load_buf
-                    )
-                )
+
+            mesh = NumpyMesh.from_paths(
+                mesh_format,
+                vb_path,
+                ib_path,
+                fmt_path,
+                use_bin,
+                deltas_path=deltas_path,
+            )
+            if part_format is not None:
+                n = part_format.ib_layout.semantics[0].get_num_values()
+                start = part_format.first_index // n
+                end = start + part_format.index_count // n
+                mesh.index_buffer.data = mesh.index_buffer.data[start:end]
+            numpy_mesh_group.add_mesh(mesh)
         if migoto_format == -1 or (format := migoto_format) is None:
             raise Fatal(f"Failed to determine vertex format for component {name}!")
         vg_remap = None
@@ -301,6 +332,9 @@ class ObjectImporter:
         obj["3DMigoto:IBFormat"] = migoto_format.format.get_format()
         obj["3DMigoto:FirstIndex"] = migoto_format.first_index
         obj["3DMigoto:IndexCount"] = migoto_format.index_count
+        if migoto_format.sk_offsets is not None and migoto_format.sk_counts is not None:
+            obj["3DMigoto:SKOffsets"] = migoto_format.sk_offsets
+            obj["3DMigoto:SKCounts"] = migoto_format.sk_counts
         for uv in obj.data.uv_layers:
             obj[f"3DMigoto:{uv.name}"] = {"flip_v": cfg.flip_texcoord_v}
 
@@ -404,29 +438,55 @@ class ObjectImporter:
         def fetch_by_fullname(objs: list[Object], fullname: str) -> Object | None:
             return next((o for o in objs if o.name.split(".")[0] == fullname), None)
 
-        def create_and_link_collection(col_name: str, obj: Object):
+        def create_and_link_collection(col_name: str, obj: Object, mesh_name: str):
             collection = bpy.data.collections.new(col_name)
             main_col.children.link(collection)
-            collection.objects.link(obj)
+            if cfg.properties_container == "EMPTY_MESHES":
+                props_col.objects.link(obj)
+            else:
+                collection.objects.link(obj)
+            if cfg.properties_container == "COLLECTIONS":
+                for k in [k for k in obj.keys() if k.startswith("3DMigoto:")]:
+                    collection[k] = obj[k]
+                    if isinstance(obj[k], bpy.types.ID):
+                        collection.id_properties_ui(k).update_from(obj.id_properties_ui(k))
+                    del obj[k]
             self.cleanup_object(operator, context, obj, cfg)
+            if cfg.properties_container == "EMPTY_MESHES":
+                mesh_obj = bpy.data.objects.new(mesh_name, obj.data.copy())
+                mesh_obj.matrix_world = obj.matrix_world
+                collection.objects.link(mesh_obj)
+                bm = bmesh.new()
+                bm.from_mesh(obj.data)
+                bmesh.ops.delete(bm, geom=bm.verts, context="VERTS")
+                bm.to_mesh(obj.data)
+                bm.free()
 
         assert context.scene is not None and context.scene.collection is not None
         main_col: Collection = bpy.data.collections.new(import_folder.stem)
         context.scene.collection.children.link(main_col)
 
-        if not cfg.create_collections:
+        if not cfg.create_collections or hash_json_data is None:
             for o in objs:
                 main_col.objects.link(o)
                 self.cleanup_object(operator, context, o, cfg)
             return
 
         assert hash_json_data is not None
+        if cfg.properties_container == "EMPTY_MESHES":
+            props_col = bpy.data.collections.new(import_folder.stem + "_CustomProperties")
+            props_col.color_tag = "COLOR_08"
+            main_col.children.link(props_col)
         for component in hash_json_data.components:
             if component_obj := fetch_by_fullname(objs, component.fullname):
-                create_and_link_collection(component.fullname, component_obj)
+                create_and_link_collection(
+                    component.fullname, component_obj, component.name
+                )
 
             if cfg.merge_meshes:
                 continue
             for part in component.parts:
                 if part_obj := fetch_by_fullname(objs, part.fullname):
-                    create_and_link_collection(part.fullname, part_obj)
+                    create_and_link_collection(
+                        part.fullname, part_obj, component.name + part.name
+                    )

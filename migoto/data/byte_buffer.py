@@ -646,9 +646,46 @@ class NumpyBuffer:
             other.data if self.data is None else numpy.append(self.data, other.data)
         )
 
+    @staticmethod
+    def expand_sk_bytes(
+        layout: BufferLayout, counts: list[int], offsets: list[int],
+        vertex_bytes: bytes, delta_bytes: bytes,
+    ) -> bytes:
+        vertex_fields = [
+            (element.abstract.get_name(), element.get_numpy_type())
+            for element in layout.semantics
+            if element.abstract.enum is not Semantic.ShapeKey
+        ]
+        delta_dtype = numpy.dtype([
+            ("vertex", "<u4"),
+            ("position", "<f4", 3),
+            ("normal", "<f4", 3),
+            ("tangent", "<f4", 3),
+        ])
+        vertices = numpy.frombuffer(vertex_bytes, dtype=numpy.dtype(vertex_fields))
+        deltas = numpy.frombuffer(delta_bytes, dtype=delta_dtype)
+        expanded = numpy.zeros(len(vertices), dtype=layout.get_numpy_type())
+
+        for name, _ in vertex_fields:
+            expanded[name] = vertices[name]
+
+        for index, (count, offset) in enumerate(zip(counts, offsets)):
+            if offset < 0 or count < 0 or offset + count > len(deltas):
+                raise ValueError("Shape key deltas exceed the buffer size")
+
+            shape = deltas[offset : offset + count]
+            vertex_ids = shape["vertex"]
+            valid = vertex_ids < len(vertices)
+            name = AbstractSemantic(Semantic.ShapeKey, index).get_name()
+            expanded[name][vertex_ids[valid]] = shape["position"][valid]
+
+        return expanded.tobytes()
+
 
 MIGOTO_FORMAT_HEADER_CONVERTERS = {
     "topology": lambda value: Topology(value),
+    "sk_offsets": lambda value: [int(item) for item in value.split(",")],
+    "sk_counts": lambda value: [int(item) for item in value.split(",")],
     "format": lambda value: DXGIFormat(value.replace("DXGI_FORMAT_", "")),
 }
 
@@ -678,6 +715,27 @@ class MigotoFormat:
     # Semantics
     ib_layout: BufferLayout | None = None
     vb_layout: BufferLayout | None = None
+
+    sk_offsets: list[int] | None = None
+    sk_counts: list[int] | None = None
+
+    def add_binary_shapekey_elements(self) -> None:
+        if (
+            self.vb_layout is None
+            or not self.sk_offsets
+            or not self.sk_counts
+            or len(self.sk_offsets) != len(self.sk_counts)
+        ):
+            raise ValueError("Missing or mismatched shape key offsets and counts")
+
+        for index in range(len(self.sk_counts)):
+            element = BufferSemantic(
+                AbstractSemantic(Semantic.ShapeKey, index),
+                DXGIFormat.R32G32B32_FLOAT,
+                offset=self.vb_layout.stride,
+            )
+            self.vb_layout.add_element(element)
+            self.vb_layout.stride += element.stride
 
     def __post_init__(self):
         self.verify_migoto_format()
@@ -834,6 +892,15 @@ class MigotoFormat:
     def from_fmt_file(cls, file_data: io.IOBase) -> "MigotoFormat":
         migoto_data = cls.parse_fmt_text(file_data.read())
         return cls.from_dict(migoto_data)
+
+    @classmethod
+    def from_multi_fmt_file(cls, file_data: io.IOBase) -> list["MigotoFormat"]:
+        blocks = re.split(r"^(?=byte offset:)", file_data.read(), flags=re.MULTILINE)
+        parsed = [cls.parse_fmt_text(b) for b in blocks if b.strip()]
+        return [
+            cls.from_dict(parsed[-1] | {k: v for k, v in b.items() if k != "elements"})
+            for b in parsed
+        ]
 
     @classmethod
     def from_vb_ib_files(
