@@ -25,7 +25,7 @@ import os
 import traceback
 import bpy
 from bpy.app.handlers import persistent
-from . import bl_info
+from . import ADDON_VERSION
 
 # Safely import the updater.
 # Prevents popups for users with invalid python installs e.g. missing libraries
@@ -1273,15 +1273,18 @@ def skip_tag_function(self, tag):
 
 
 def select_link_function(self, tag):
-    asset_name = f'XXMITools_{tag["tag_name"]}.zip'
-    return next(
-        (
-            asset["browser_download_url"]
-            for asset in tag.get("assets", ())
-            if asset["name"] == asset_name
-        ),
-        None,
-    )
+    version = tag.get("name", "").removeprefix("v")
+    is_extension = __package__.startswith("bl_ext.")
+    suffix = "" if is_extension else "-legacy"
+    asset_name = f"xxmitools-{version}{suffix}.zip"
+    assets = {
+        asset["name"]: asset["browser_download_url"]
+        for asset in tag.get("assets", ())
+    }
+    if not is_extension and asset_name not in assets:
+        asset_name = f'XXMITools_{tag["tag_name"]}.zip'
+    return assets.get(asset_name)
+
 
 
 
@@ -1314,11 +1317,18 @@ def register():
     # updater.addon = # define at top of module, MUST be done first
     updater.website = "https://github.com/Satan1c/XXMITools/releases"
     updater.subfolder_path = ""
-    updater.current_version = bl_info["version"]
+    if __package__.startswith("bl_ext."):
+        updater.stage_path = bpy.utils.extension_path_user(
+            __package__, path="updater", create=True
+        )
+    updater.current_version = ADDON_VERSION
     updater.verbose = True  # make False for production default
     updater.backup_current = True  # True by default
     updater.backup_ignore_patterns = ["__pycache__"]
-    updater.overwrite_patterns = ["*.png", "*.jpg", "README.md", "LICENSE.txt", "*.ini", "*.j2"]
+    updater.overwrite_patterns = [
+        "*.png", "*.jpg", "README.md", "LICENSE.txt", "*.ini", "*.j2",
+        "blender_manifest.toml",
+    ]
     updater.remove_pre_update_patterns = ["*.py", "*.pyc"]
     updater.include_branches = False
     updater.use_releases = True

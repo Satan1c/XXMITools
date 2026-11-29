@@ -1,10 +1,6 @@
 #!/usr/bin/env python3
-import sys
-from pathlib import Path
-
 from . import auto_load
 
-sys.path.insert(0, str(Path(__file__).parent / "libs"))
 # Original plugin by DarkStarSword (https://github.com/DarkStarSword/3d-fixes/blob/master/blender_3dmigoto.py)
 # Updated to support 3.0 by MicroKnightmare from the DOA modding discord
 
@@ -26,6 +22,8 @@ bl_info = {
     "tracker_url": "https://github.com/Satan1c/XXMITools",
     "version": (1, 8, 4),
 }
+ADDON_VERSION = bl_info["version"]
+
 auto_load.init()
 
 

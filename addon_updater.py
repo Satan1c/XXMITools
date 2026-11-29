@@ -24,7 +24,6 @@ https://github.com/CGCookie/blender-addon-updater
 
 __version__ = "1.1.1"
 
-import errno
 import traceback
 import platform
 import ssl
@@ -671,6 +670,11 @@ class SingletonUpdater:
 
     def get_raw(self, url):
         """All API calls to base url."""
+        if not getattr(bpy.app, "online_access", True):
+            self._error = "Online access is disabled"
+            self._error_msg = "Enable Blender's online access to check for updates"
+            return None
+
         request = urllib.request.Request(url)
         try:
             context = ssl._create_unverified_context()
@@ -743,6 +747,11 @@ class SingletonUpdater:
 
     def stage_repository(self, url):
         """Create a working directory and download the new files"""
+
+        if not getattr(bpy.app, "online_access", True):
+            self._error = "Online access is disabled"
+            self._error_msg = "Enable Blender's online access to download updates"
+            return False
 
         local = os.path.join(self._updater_path, "update_staging")
         error = None
@@ -922,36 +931,24 @@ class SingletonUpdater:
                 self.print_verbose(self._error_msg)
                 return -1
 
-            # Now extract directly from the first subfolder (not root)
-            # this avoids adding the first subfolder to the path length,
-            # which can be too long if the download has the SHA in the name.
-            zsep = "/"  # Not using os.sep, always the / value even on windows.
-            for name in zfile.namelist():
-                if zsep not in name:
+            members = zfile.namelist()
+            root_package = "__init__.py" in members
+            for name in members:
+                relative = name if root_package else name.partition("/")[2]
+                if not relative:
                     continue
-                top_folder = name[: name.index(zsep) + 1]
-                if name == top_folder + zsep:
-                    continue  # skip top level folder
-                sub_path = name[name.index(zsep) + 1 :]
-                if name.endswith(zsep):
-                    try:
-                        os.mkdir(os.path.join(outdir, sub_path))
-                        self.print_verbose(
-                            "Extract - mkdir: " + os.path.join(outdir, sub_path)
-                        )
-                    except OSError as exc:
-                        if exc.errno != errno.EEXIST:
-                            self._error = "Install failed"
-                            self._error_msg = "Could not create folder from zip"
-                            self.print_trace()
-                            return -1
+
+                destination = os.path.abspath(os.path.join(outdir, relative))
+                if os.path.commonpath((outdir, destination)) != outdir:
+                    self._error = "Install failed"
+                    self._error_msg = "Invalid path in update archive"
+                    return -1
+                if name.endswith("/"):
+                    os.makedirs(destination, exist_ok=True)
                 else:
-                    with open(os.path.join(outdir, sub_path), "wb") as outfile:
-                        data = zfile.read(name)
-                        outfile.write(data)
-                        self.print_verbose(
-                            "Extract - create: " + os.path.join(outdir, sub_path)
-                        )
+                    os.makedirs(os.path.dirname(destination), exist_ok=True)
+                    with zfile.open(name) as source, open(destination, "wb") as target:
+                        shutil.copyfileobj(source, target)
 
         self.print_verbose("Extracted source")
 
@@ -1100,7 +1097,7 @@ class SingletonUpdater:
                             break
                     if replaced:
                         os.remove(dest_file)
-                        os.rename(srcFile, dest_file)
+                        shutil.move(srcFile, dest_file)
                         self.print_verbose(
                             "Overwrote file " + os.path.basename(dest_file)
                         )
@@ -1112,7 +1109,7 @@ class SingletonUpdater:
                         )
                 else:
                     # File did not previously exist, simply move it over.
-                    os.rename(srcFile, dest_file)
+                    shutil.move(srcFile, dest_file)
                     self.print_verbose("New file " + os.path.basename(dest_file))
 
         # now remove the temp staging folder and downloaded zip

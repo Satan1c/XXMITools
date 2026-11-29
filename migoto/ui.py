@@ -1,9 +1,8 @@
-import addon_utils
 import bpy
 from bl_ui.generic_ui_list import draw_ui_list
 from bpy.types import Menu, Panel, UILayout, UIList
 
-from .. import addon_updater_ops
+from .. import ADDON_VERSION, addon_updater_ops
 from .export_ops import (
     Export3DMigoto,
     Export3DMigotoXXMI,
@@ -357,12 +356,7 @@ class XXMI_PT_Sidebar(Panel):
     bl_order = 0
 
     def draw_header(self, context):
-        version = ""
-        for module in addon_utils.modules():
-            if module.bl_info.get("name") == "XXMI_Tools":
-                version = module.bl_info.get("version", (-1, -1, -1))
-                break
-        version: str = ".".join(str(i) for i in version)
+        version = ".".join(str(part) for part in ADDON_VERSION)
         layout: UILayout = self.layout
         row = layout.row()
         row.operator("wm.url_open", text="", icon="HELP").url = (

@@ -7,8 +7,8 @@ from io import StringIO
 from itertools import chain
 from keyword import iskeyword as is_python_keyword
 
-from markupsafe import escape
-from markupsafe import Markup
+from ..markupsafe import escape
+from ..markupsafe import Markup
 
 from . import nodes
 from .exceptions import TemplateAssertionError
@@ -840,7 +840,7 @@ class CodeGenerator(NodeVisitor):
         else:
             exported_names = sorted(exported)
 
-        self.writeline("from jinja2.runtime import " + ", ".join(exported_names))
+        self.writeline(f"from {__package__}.runtime import " + ", ".join(exported_names))
 
         # if we want a deferred initialization we cannot move the
         # environment into a local name

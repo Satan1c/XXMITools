@@ -1,0 +1,27 @@
+schema_version = "1.0.0"
+
+id = "xxmitools"
+version = "1.8.4"
+name = "XXMI Tools"
+tagline = "Import 3DMigoto and XXMI dumps and export mods"
+maintainer = "Satan1c"
+type = "add-on"
+website = "https://github.com/Satan1c/XXMITools"
+tags = ["Import-Export"]
+
+blender_version_min = "4.2.0"
+license = ["SPDX:GPL-2.0-or-later"]
+
+[permissions]
+files = "Read game dumps and write mod files and updates"
+network = "Check GitHub for releases and download updates"
+
+[build]
+paths_exclude_pattern = [
+    "__pycache__/",
+    "/.git/",
+    "/.github/",
+    "/.gitignore",
+    "/xxmitools_updater/",
+    "*.zip",
+]

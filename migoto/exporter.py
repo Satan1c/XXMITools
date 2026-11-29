@@ -10,7 +10,7 @@ import numpy
 from bpy.types import Collection, Context, Depsgraph, Mesh, Object, Operator
 from numpy.typing import NDArray
 
-from .. import bl_info
+from .. import ADDON_VERSION
 from ..libs.jinja2 import Environment, FileSystemLoader
 from .data.byte_buffer import (
     AbstractSemantic,
@@ -405,7 +405,7 @@ class ModExporter:
         print(f"Using template {template_name}")
         ini_file: INI_file = INI_file(
             env.get_template(template_name).render(
-                version=bl_info["version"],
+                version=ADDON_VERSION,
                 mod_file=self.mod_file,
                 credit=self.credit,
                 game=self.game,

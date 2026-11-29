@@ -4,10 +4,14 @@ A Blender add-on to import and export mod files for the supported games.
 
 ## Installation
 
-Download the latest release from [releases](https://github.com/Satan1c/XXMITools/releases), in Blender and go to `Edit > Preferences > Add-ons` and click on `Install...` and select the downloaded `.zip` file.
-Make sure it is enabled after installing it. Disable old versions of the plugin and restart blender to ensure the add-on is loaded correctly
+Download the ZIP for your Blender version from the [latest release](https://github.com/Satan1c/XXMITools/releases/latest).
 
-Done! You can now use XXMI Tools in Blender.
+| Blender version | ZIP | Install in Blender |
+| --- | --- | --- |
+| 4.2 and newer | `xxmitools-<version>.zip` | Preferences → Get Extensions → Install from Disk |
+| 3.6 through 4.1 | `xxmitools-<version>-legacy.zip` | Preferences → Add-ons → Install |
+
+Disable the legacy copy before enabling the extension if both are installed.
 
 ## Development Version
 
@@ -21,6 +25,6 @@ Recommended VSCode plugin: <https://marketplace.visualstudio.com/items?itemName=
 
 ## Releases
 
-Bump `bl_info["version"]` in `__init__.py` and push to `satan1c`. GitHub Actions publishes the installable ZIP under the `satan1c-v<version>` tag, which the Blender updater uses.
+Bump the version in both `blender_manifest.toml` and `__init__.py` and push to `satan1c`. GitHub Actions publishes both ZIPs under the `satan1c-v<version>` tag. The updater selects the ZIP for the installed format.
 
 To import a dump from ZZMI's GUI collector, choose **XXMI Dump (.fmt, .txt)** and select the component's `.fmt`. Keep the matching `-vb.buf` and `-ib.buf` files next to it.

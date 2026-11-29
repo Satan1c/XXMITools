@@ -6,6 +6,7 @@ on:
       - satan1c
     paths:
       - __init__.py
+      - blender_manifest.toml
       - .github/workflows/release.yml
 
 permissions:
@@ -31,6 +32,7 @@ jobs:
         run: |
           version=$(python3 - <<'PY'
           import ast
+          import tomllib
           from pathlib import Path
 
           for node in ast.parse(Path("__init__.py").read_text()).body:
@@ -41,19 +43,37 @@ jobs:
                   version = ast.literal_eval(node.value)["version"]
                   if len(version) != 3 or any(type(i) is not int or i < 0 for i in version):
                       raise SystemExit("Expected three nonnegative version integers")
-                  print("v" + ".".join(map(str, version)))
+                  version = ".".join(map(str, version))
+                  with Path("blender_manifest.toml").open("rb") as manifest:
+                      if tomllib.load(manifest)["version"] != version:
+                          raise SystemExit("Manifest and bl_info versions must match")
+                  print(version)
                   break
           else:
               raise SystemExit("Missing bl_info")
           PY
           )
 
-          tag="satan1c-$version"
-          if gh release view "$tag" --json tagName >/dev/null 2>&1; then
-            exit 0
-          fi
+          tag="satan1c-v$version"
+          extension="xxmitools-$version.zip"
+          legacy="xxmitools-$version-legacy.zip"
+          compatibility="XXMITools_$tag.zip"
+          paths=(
+            __init__.py addon_updater.py addon_updater_ops.py auto_load.py
+            libs migoto templates README.md
+          )
 
-          archive="XXMITools_$tag.zip"
-          git archive --format=zip --prefix=XXMITools/ -o "$archive" HEAD \
-            __init__.py addon_updater.py addon_updater_ops.py auto_load.py libs migoto templates README.md
-          gh release create "$tag" "$archive" --target "$GITHUB_SHA" --title "$version" --generate-notes
+          git archive --format=zip -o "$extension" HEAD blender_manifest.toml "${paths[@]}"
+          git archive --format=zip --prefix=XXMITools/ -o "$legacy" HEAD "${paths[@]}"
+
+          if assets=$(gh release view "$tag" --json assets --jq '.assets[].name'); then
+            for archive in "$extension" "$legacy"; do
+              if ! grep -Fxq "$archive" <<< "$assets"; then
+                gh release upload "$tag" "$archive"
+              fi
+            done
+          else
+            cp "$legacy" "$compatibility"
+            gh release create "$tag" "$extension" "$legacy" "$compatibility" \
+              --target "$GITHUB_SHA" --title "v$version" --generate-notes
+          fi
