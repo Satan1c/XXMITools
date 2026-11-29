@@ -1277,13 +1277,14 @@ def select_link_function(self, tag):
     is_extension = __package__.startswith("bl_ext.")
     suffix = "" if is_extension else "-legacy"
     asset_name = f"xxmitools-{version}{suffix}.zip"
-    assets = {
-        asset["name"]: asset["browser_download_url"]
-        for asset in tag.get("assets", ())
-    }
-    if not is_extension and asset_name not in assets:
-        asset_name = f'XXMITools_{tag["tag_name"]}.zip'
-    return assets.get(asset_name)
+    return next(
+        (
+            asset["browser_download_url"]
+            for asset in tag.get("assets", ())
+            if asset["name"] == asset_name
+        ),
+        None,
+    )
 
 
 
