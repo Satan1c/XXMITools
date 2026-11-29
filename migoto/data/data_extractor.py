@@ -1,4 +1,3 @@
-import collections
 import copy
 import numpy
 from numpy.typing import NDArray, DTypeLike
@@ -289,27 +288,45 @@ class BlenderDataExtractor:
             # Swap every first with every third element of loop data array
             loop_data.data = loop_data.data[indices]
 
-        # Build IB
         index_data = None
         index_semantic = proxy_layout.get_element(AbstractSemantic(Semantic.Index))
         if index_semantic is not None:
-            indexed_vertices = collections.OrderedDict()
-            # Note: foreach_get provides loop data in the same order as iteration over polygons
-            index_data = [
-                indexed_vertices.setdefault(data.tobytes(), len(indexed_vertices))
-                for data in loop_data.data
-            ]
-            index_data = numpy.array(index_data, dtype=index_semantic.get_numpy_type())
-
-        # Remove vertices with the exactly same attributes
-        if dedupe:
+            index_data = self.index_loops(loop_data, index_semantic, dedupe)
+        elif dedupe:
             loop_data.remove_duplicates()
 
+        index_count = len(index_data) if index_data is not None else 0
         print(
-            f"Loop data fetch time: {time.time() - start_time:.3f}s ({len(loop_data.get_data())} vertices, {len(index_data)} indices)"
+            f"Loop data fetch time: {time.time() - start_time:.3f}s "
+            f"({len(loop_data)} vertices, {index_count} indices)"
         )
 
         return loop_data, index_data
+
+    @staticmethod
+    def index_loops(
+        loop_data: NumpyBuffer, index_semantic: BufferSemantic, dedupe: bool
+    ) -> NDArray:
+        # Use the same first-occurrence order for index values and retained vertices.
+        indexed_vertices: dict[bytes, int] = {}
+        first_loops: list[int] = []
+
+        def indices():
+            for loop_index, row in enumerate(loop_data.data):
+                key = row.tobytes()
+                next_index = len(indexed_vertices)
+                index = indexed_vertices.setdefault(key, next_index)
+                if dedupe and index == next_index:
+                    first_loops.append(loop_index)
+                yield index
+
+        index_data = numpy.fromiter(
+            indices(), dtype=index_semantic.get_numpy_type(), count=len(loop_data.data)
+        )
+        if dedupe:
+            loop_data.data = loop_data.data[first_loops]
+
+        return index_data
 
     def get_vertex_data(self, mesh: Mesh, proxy_layout: BufferLayout) -> NumpyBuffer:
         start_time = time.time()

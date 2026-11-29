@@ -115,8 +115,13 @@ class XXMIProperties(PropertyGroup):
 
     copy_textures: BoolProperty(
         name="Mod textures",
-        description="ENABLED: Writes to the INI file and copy missing texture files to the export folder.\n"
-        + "DISABLED: The INI file will not contain entries that mod the textures. i.e. Mod uses vanilla textures.",
+        description="Add texture overrides to the INI and copy textures to the export folder",
+        default=True,
+    )
+
+    ignore_existing_textures: BoolProperty(
+        name="Ignore existing textures",
+        description="Keep existing textures in the mod folder and copy only missing textures",
         default=True,
     )
 
@@ -235,6 +240,52 @@ class Export3DMigoto(Operator, ExportHelper):
         return {"FINISHED"}
 
 
+def draw_texture_export_options(layout, settings: XXMIProperties) -> None:
+    layout.prop(settings, "copy_textures")
+    if settings.copy_textures:
+        options = layout.box()
+        options.prop(settings, "ignore_existing_textures")
+        options.prop(settings, "no_ramps")
+        options.prop(settings, "ignore_duplicate_textures")
+
+
+def export_mod(
+    context: Context,
+    operator: Operator,
+    settings: XXMIProperties,
+    dump_path: Path,
+    destination: Path,
+    template: Path | None = None,
+) -> None:
+    if not settings.game:
+        raise Fatal("Please select a valid game before continuing.")
+
+    exporter = ModExporter(
+        context=context,
+        operator=operator,
+        dump_path=dump_path,
+        destination=destination,
+        game=GameEnum[settings.game],
+        ignore_hidden=settings.ignore_hidden,
+        only_selected=settings.only_selected,
+        no_ramps=settings.no_ramps,
+        copy_textures=settings.copy_textures,
+        ignore_existing_textures=settings.ignore_existing_textures,
+        ignore_duplicate_textures=settings.ignore_duplicate_textures,
+        credit=settings.credit,
+        outline_optimization=settings.outline_optimization,
+        outline_rounding_precision=settings.outline_rounding_precision,
+        outline_gate_divergence=settings.outline_gate_divergence,
+        outline_custom_normals=settings.outline_custom_normals,
+        apply_modifiers=settings.apply_modifiers_and_shapekeys,
+        normalize_weights=settings.normalize_weights,
+        write_buffers=settings.write_buffers,
+        write_ini=settings.write_ini,
+        template=template,
+    )
+    exporter.export()
+
+
 class Export3DMigotoXXMI(Operator, ExportHelper):
     """Export a mesh for re-injection into a game with 3DMigoto"""
 
@@ -264,11 +315,7 @@ class Export3DMigotoXXMI(Operator, ExportHelper):
         col.prop(xxmi, "apply_modifiers_and_shapekeys")
         col.prop(xxmi, "normalize_weights")
         col.separator()
-        col.prop(xxmi, "copy_textures")
-        if xxmi.copy_textures:
-            box_tex = col.box()
-            box_tex.prop(xxmi, "no_ramps")
-            box_tex.prop(xxmi, "ignore_duplicate_textures")
+        draw_texture_export_options(col, xxmi)
         col.prop(xxmi, "write_buffers")
         col.prop(xxmi, "write_ini")
         if xxmi.write_ini:
@@ -289,37 +336,10 @@ class Export3DMigotoXXMI(Operator, ExportHelper):
 
     def execute(self, context):
         try:
-            xxmi: XXMIProperties = self.xxmi
-            if xxmi.game == "":
-                self.report(
-                    {"ERROR"},
-                    "Please select a valid game before continuing.",
-                )
-                return {"CANCELLED"}
-            mod_exporter: ModExporter = ModExporter(
-                context=context,
-                operator=self,
-                dump_path=Path(self.filepath),
-                destination=Path(""),
-                game=GameEnum[xxmi.game],
-                ignore_hidden=xxmi.ignore_hidden,
-                only_selected=xxmi.only_selected,
-                no_ramps=xxmi.no_ramps,
-                copy_textures=xxmi.copy_textures,
-                ignore_duplicate_textures=xxmi.ignore_duplicate_textures,
-                credit=xxmi.credit,
-                outline_optimization=xxmi.outline_optimization,
-                outline_rounding_precision=xxmi.outline_rounding_precision,
-                outline_gate_divergence=xxmi.outline_gate_divergence,
-                outline_custom_normals=xxmi.outline_custom_normals,
-                apply_modifiers=xxmi.apply_modifiers_and_shapekeys,
-                normalize_weights=xxmi.normalize_weights,
-                write_ini=xxmi.write_ini,
-                write_buffers=xxmi.write_buffers,
-            )
-            mod_exporter.export()
-        except Fatal as e:
-            self.report({"ERROR"}, str(e))
+            export_mod(context, self, self.xxmi, Path(self.filepath), Path(""))
+        except Fatal as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
         return {"FINISHED"}
 
 
@@ -417,44 +437,20 @@ class ExportAdvancedOperator(Operator):
     operations = []
 
     def execute(self, context):
-        scene = bpy.context.scene
-        xxmi: XXMIProperties = scene.xxmi
-        if not xxmi.use_custom_template:
-            xxmi.template_path = ""
+        xxmi: XXMIProperties = context.scene.xxmi
+        template = Path(xxmi.template_path) if xxmi.use_custom_template else None
         try:
-            if xxmi.game == "":
-                self.report(
-                    {"ERROR"},
-                    "Please select a valid game before continuing.",
-                )
-                return {"CANCELLED"}
-            mod_exporter: ModExporter = ModExporter(
-                context=context,
-                operator=self,
-                dump_path=Path(xxmi.dump_path),
-                destination=Path(xxmi.destination_path),
-                game=GameEnum[xxmi.game],
-                ignore_hidden=xxmi.ignore_hidden,
-                only_selected=xxmi.only_selected,
-                no_ramps=xxmi.no_ramps,
-                copy_textures=xxmi.copy_textures,
-                ignore_duplicate_textures=xxmi.ignore_duplicate_textures,
-                credit=xxmi.credit,
-                outline_optimization=xxmi.outline_optimization,
-                outline_rounding_precision=xxmi.outline_rounding_precision,
-                outline_gate_divergence=xxmi.outline_gate_divergence,
-                outline_custom_normals=xxmi.outline_custom_normals,
-                apply_modifiers=xxmi.apply_modifiers_and_shapekeys,
-                normalize_weights=xxmi.normalize_weights,
-                write_buffers=xxmi.write_buffers,
-                write_ini=xxmi.write_ini,
-                template=Path(xxmi.template_path)
-                if xxmi.use_custom_template != ""
-                else None,
+            export_mod(
+                context,
+                self,
+                xxmi,
+                Path(xxmi.dump_path),
+                Path(xxmi.destination_path),
+                template,
             )
-            mod_exporter.export()
-        except Fatal as e:
-            self.report({"ERROR"}, str(e))
+        except Fatal as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
         return {"FINISHED"}
 
 
@@ -481,36 +477,42 @@ class ExportAdvancedBatchedOperator(Operator):
         )
 
     def execute(self, context):
-        scene = bpy.context.scene
-        xxmi: XXMIProperties = scene.xxmi
-        start_time = time.time()
-        base_dir = Path(xxmi.destination_path)
+        scene = context.scene
+        settings: XXMIProperties = scene.xxmi
         wildcards = ("#####", "####", "###", "##", "#")
+        wildcard = next(
+            (item for item in wildcards if item in settings.batch_pattern), None
+        )
+        if wildcard is None:
+            self.report({"ERROR"}, "Batch pattern needs a frame placeholder such as ###.")
+            return {"CANCELLED"}
+
+        start_time = time.perf_counter()
+        original_destination = settings.destination_path
+        base_dir = Path(original_destination)
+        dump_path = Path(settings.dump_path)
+        template = Path(settings.template_path) if settings.use_custom_template else None
+        original_frame = scene.frame_current
+        original_subframe = scene.frame_subframe
+        frames = range(scene.frame_start, scene.frame_end + 1)
         try:
-            for frame in range(scene.frame_start, scene.frame_end + 1):
-                context.scene.frame_set(frame)
-                for w in wildcards:
-                    if w in xxmi.batch_pattern:
-                        folder_name = xxmi.batch_pattern.replace(
-                            w, str(frame).zfill(len(w))
-                        )
-                        break
-                else:
-                    self.report(
-                        {"ERROR"},
-                        "Batch pattern must contain any number of # wildcard characters for the frame number to be written into it. Example name_### -> name_001",
-                    )
-                    return {"CANCELLED"}
-                frame_folder = Path(folder_name)
-                xxmi.destination_path = str(base_dir / frame_folder)
-                bpy.ops.xxmi.exportadvanced()
-                print(
-                    f"Exported frame {frame + 1 - scene.frame_start}/{scene.frame_end + 1 - scene.frame_start}"
+            for index, frame in enumerate(frames, 1):
+                scene.frame_set(frame)
+                folder = settings.batch_pattern.replace(
+                    wildcard, str(frame).zfill(len(wildcard))
                 )
-            print(f"Batch export took {time.time() - start_time} seconds")
-        except Fatal as e:
-            self.report({"ERROR"}, str(e))
-        xxmi.destination_path = str(base_dir)
+                destination = base_dir / folder
+                settings.destination_path = str(destination)
+                export_mod(context, self, settings, dump_path, destination, template)
+                print(f"Exported frame {index}/{len(frames)}")
+        except Fatal as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        finally:
+            settings.destination_path = original_destination
+            scene.frame_set(original_frame, subframe=original_subframe)
+
+        print(f"Batch export took {time.perf_counter() - start_time:.2f} seconds")
         return {"FINISHED"}
 
 

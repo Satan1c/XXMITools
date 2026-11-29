@@ -65,12 +65,12 @@ class Component:
 
 
 class HashJsonData:
-    def __init__(self, path: Path):
-        name = path.parent.stem
-        self.path: Path = path
-        with open(path, "r") as f:
-            data = json.load(f)
-        self.components = self.parse_components(data, name)
+    def __init__(self, path: Path, data: list[dict] | None = None):
+        self.path = path
+        if data is None:
+            with path.open() as file:
+                data = json.load(file)
+        self.components = self.parse_components(data, path.parent.stem)
         self.find_missing_textures()
 
     def find_missing_textures(self):

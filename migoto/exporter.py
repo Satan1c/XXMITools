@@ -1,12 +1,13 @@
 import json
 import shutil
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import bpy
 import numpy
-from bpy.types import Collection, Context, Depsgraph, Mesh, Object, Operator, Scene
+from bpy.types import Collection, Context, Depsgraph, Mesh, Object, Operator
 from numpy.typing import NDArray
 
 from .. import bl_info
@@ -19,7 +20,7 @@ from .data.byte_buffer import (
     Semantic,
 )
 from .data.data_model import DataModelXXMI
-from .data.hash_json import Component, HashJsonData, SubObj
+from .data.hash_json import Component, HashJsonData, Part, SubObj
 from .data.ini_format import INI_file
 from .datahandling import mesh_triangulate, migoto_props
 from .datastructures import Fatal, GameEnum
@@ -54,6 +55,7 @@ class ModExporter:
     write_buffers: bool
     write_ini: bool
     template: Path | None = None
+    ignore_existing_textures: bool = True
     outline_rounding_precision: int = 8
     outline_gate_divergence: float = 14.0
     outline_custom_normals: bool = False
@@ -63,14 +65,24 @@ class ModExporter:
     mod_name: str = ""
     hash_data: list[dict] = field(default_factory=list)
     mod_file: ModFile = field(init=False)
-    ini_content: str = field(init=False)
     files_to_write: dict[Path, str | NDArray] = field(init=False)
     files_to_copy: list[tuple[Path, Path]] = field(init=False)
 
     def __post_init__(self) -> None:
-        print("Initializing data for export...")
-        self.__objs_to_cleanup: list[Object] = []
-        self.__depsgraph: Depsgraph = bpy.context.evaluated_depsgraph_get()
+        self._mesh_owners: list[tuple[Object, Object]] = []
+        self._depsgraph: Depsgraph = self.context.evaluated_depsgraph_get()
+        self._selected = (
+            set(self.context.selected_objects) if self.only_selected else None
+        )
+        self._resolve_paths()
+
+        try:
+            self.mod_file = self._prepare_components()
+        except Exception:
+            self.cleanup()
+            raise
+
+    def _resolve_paths(self) -> None:
         if self.dump_path == Path(""):
             raise Fatal("Dump path not set")
         if not self.dump_path.is_dir() or self.dump_path.suffix != "":
@@ -86,86 +98,76 @@ class ModExporter:
             )
         if self.destination.is_file():
             self.destination = self.destination.parent
-        if self.destination == self.dump_path:
+        if self.destination.resolve() == self.dump_path.resolve():
             raise Fatal("Destination path can't be the same as Dump path")
         self.destination.mkdir(parents=True, exist_ok=True)
 
-        self.hash_data = self.load_hashes(self.dump_path / "hash.json")
+    def _prepare_components(self) -> ModFile:
+        hash_path = self.dump_path / "hash.json"
+        self.hash_data = self.load_hashes(hash_path)
         if not self.hash_data:
-            raise Fatal("ERROR", "Hash data is empty or invalid!")
+            raise Fatal("Hash data is empty or invalid.")
 
-        scene: Scene = bpy.context.scene
-        if not [
-            obj for obj in scene.objects if obj.name.startswith(self.mod_name)
-        ] or not [
-            file
-            for file in self.dump_path.parent.iterdir()
-            if self.mod_name.lower() in file.name.lower()
-        ]:
-            raise Fatal(
-                "ERROR: Cannot find match for name. Make sure your dump and objects have matching names and that hash.json exists in the dump folder."
-            )
-        candidate_objs: list[Object] = (
-            [obj for obj in bpy.context.selected_objects]
-            if self.only_selected
-            else [obj for obj in self.context.scene.objects]
+        components: list[Component] = []
+        mod_file = ModFile(
+            self.mod_name, components, self.hash_data, self.game, self.credit
         )
-        if self.ignore_hidden:
-            candidate_objs = [obj for obj in candidate_objs if obj.visible_get()]
-        if self.only_selected:
-            selected_objs = [obj for obj in bpy.context.selected_objects]
-            candidate_objs = [obj for obj in candidate_objs if obj in selected_objs]
-        self.mod_file = ModFile(
-            name=self.mod_name,
-            components=[],
-            hash_data=self.hash_data,
-            game=self.game,
-            credit=self.credit,
-        )
-        hash_json_data = HashJsonData(self.dump_path / "hash.json")
-        for component in hash_json_data.components:
-            comp_matching_objs: list[Object] = [
-                obj for obj in candidate_objs if obj.name.startswith(component.fullname)
-            ]
-            if len(comp_matching_objs) == 0 and component.draw_vb != "":
+        geometry_needed = self.write_buffers or self.write_ini
+        candidates = self._candidate_objects() if geometry_needed else []
+        for component in HashJsonData(hash_path, self.hash_data).components:
+            if geometry_needed and component.draw_vb and not any(
+                obj.name.startswith(component.fullname) for obj in candidates
+            ):
                 continue
+
             for part in component.parts:
                 if not self.copy_textures:
-                    part.textures = []
-                if component.draw_vb == "":
-                    continue
+                    part.textures.clear()
+                if geometry_needed and component.draw_vb:
+                    self._prepare_part(part, candidates)
+            components.append(component)
 
-                objects: list[SubObj] = []
-                matching_objs: list[Object] = [
-                    obj for obj in candidate_objs if obj.name.startswith(part.fullname)
-                ]
-                if not matching_objs:
-                    raise Fatal(f"Cannot find object {part.fullname} in the scene.")
-                if len(matching_objs) > 1:
-                    raise Fatal(
-                        f"Found multiple objects with the name {part.fullname}."
-                    )
-                obj: Object = matching_objs[0]
-                props = migoto_props(obj)
-                part.first_index = props.get("3DMigoto:FirstIndex", part.first_index)
-                part.index_count = props.get("3DMigoto:IndexCount", part.index_count)
-                collection = [
-                    c
-                    for c in bpy.data.collections
-                    if c.name.lower().startswith((part.fullname).lower())
-                ]
-                if len(collection) > 1:
-                    raise Fatal(
-                        f"ERROR: Found multiple collections with the name {part.fullname}. Ensure only one collection exists with that name."
-                    )
-                if len(collection) == 0:
-                    self.obj_from_col(obj, None, objects)
-                else:
-                    self.obj_from_col(obj, collection[0], objects)
-                part.objects = objects
-            self.mod_file.components.append(component)
+        return mod_file
 
-    def obj_from_col(
+    def _candidate_objects(self) -> list[Object]:
+        scene_objects = self.context.scene.objects
+        if not any(obj.name.startswith(self.mod_name) for obj in scene_objects):
+            raise Fatal(
+                "Cannot find matching objects. "
+                "Make sure the dump folder and objects have matching names."
+            )
+
+        return [obj for obj in scene_objects if self._include_object(obj)]
+
+    def _include_object(self, obj: Object) -> bool:
+        return (
+            (self._selected is None or obj in self._selected)
+            and (not self.ignore_hidden or obj.visible_get())
+        )
+
+    def _prepare_part(self, part: Part, candidates: list[Object]) -> None:
+        matches = [obj for obj in candidates if obj.name.startswith(part.fullname)]
+        if not matches:
+            raise Fatal(f"Cannot find object {part.fullname} in the scene.")
+        if len(matches) > 1:
+            raise Fatal(f"Found multiple objects with the name {part.fullname}.")
+
+        main_obj = matches[0]
+        props = migoto_props(main_obj)
+        part.first_index = props.get("3DMigoto:FirstIndex", part.first_index)
+        part.index_count = props.get("3DMigoto:IndexCount", part.index_count)
+
+        prefix = part.fullname.lower()
+        collections = [
+            collection
+            for collection in bpy.data.collections
+            if collection.name.lower().startswith(prefix)
+        ]
+        if len(collections) > 1:
+            raise Fatal(f"Found multiple collections with the name {part.fullname}.")
+        self._collect_part_meshes(main_obj, collections[0] if collections else None, part.objects)
+
+    def _collect_part_meshes(
         self,
         main_obj: Object,
         collection: Collection | None,
@@ -179,156 +181,158 @@ class ModExporter:
         if collection is None:
             return
 
-        objs = [
-            obj for obj in collection.objects if obj.type == "MESH" and obj != main_obj
-        ]
-        if self.ignore_hidden:
-            objs = [obj for obj in objs if obj.visible_get()]
-        if self.only_selected:
-            selected_objs = [obj for obj in bpy.context.selected_objects]
-            objs = [obj for obj in objs if obj in selected_objs]
-        sorted_objs = sorted(objs, key=lambda x: x.name)
+        sorted_objs = sorted(
+            (
+                obj
+                for obj in collection.objects
+                if obj.type == "MESH" and obj != main_obj and self._include_object(obj)
+            ),
+            key=lambda obj: obj.name,
+        )
         for obj in sorted_objs:
             final_mesh = self.process_mesh(main_obj, obj)
             destination.append(
                 SubObj(collection.name, depth, obj.name, obj, final_mesh)
             )
         for child in collection.children:
-            self.obj_from_col(main_obj, child, destination, depth + 1)
+            self._collect_part_meshes(main_obj, child, destination, depth + 1)
 
     def process_mesh(self, main_obj: Object, obj: Object) -> Mesh:
         """Process the mesh of the object."""
-        # TODO: Add moddifier application for SK'd meshes here
-        final_mesh: Mesh = (
-            obj.evaluated_get(self.__depsgraph).to_mesh()
-            if self.apply_modifiers
-            else obj.to_mesh()
-        )
+        owner = obj.evaluated_get(self._depsgraph) if self.apply_modifiers else obj
+        final_mesh = owner.to_mesh()
+        if final_mesh is None:
+            raise Fatal(f"Object {obj.name} cannot be converted to an export mesh.")
+        self._mesh_owners.append((owner, obj))
+
         if main_obj != obj:
-            # Matrix world seems to be the summatory of all transforms parents included
-            # Might need to test for more edge cases and to confirm these suspicious,
-            # other available options: matrix_local, matrix_basis, matrix_parent_inverse
             final_mesh.transform(obj.matrix_world)
             final_mesh.transform(main_obj.matrix_world.inverted())
         mesh_triangulate(final_mesh)
-        masked_vgs = [
-            vg.index for vg in obj.vertex_groups if vg.name.startswith("MASK")
-        ]
-        _ = [
-            vg.__setattr__("weight", 0.0)
-            for vert in final_mesh.vertices
-            for vg in vert.groups
-            if vg.group in masked_vgs
-        ]
-        self.__objs_to_cleanup.append(obj)
+
+        masked_groups = {
+            group.index for group in obj.vertex_groups if group.name.startswith("MASK")
+        }
+        if masked_groups:
+            for vertex in final_mesh.vertices:
+                for group in vertex.groups:
+                    if group.group in masked_groups:
+                        group.weight = 0.0
         return final_mesh
 
     def generate_buffers(self) -> None:
-        """Generate buffers for the objects."""
         self.files_to_write = {}
-        self.files_to_copy = []
-        for component in self.mod_file.components:
-            data_model: DataModelXXMI = DataModelXXMI.from_obj(
-                (
-                    component.parts[0].objects[0].obj
-                    if len(component.parts[0].objects)
-                    else None
-                ),
-                self.game,
-                self.normalize_weights,
-                component.blend_vb,
-                component.texcoord_vb,
-            )
-            excluded_buffers: list[str] = []
-            out_buffers: dict[str, NumpyBuffer] = {
-                key: NumpyBuffer(layout=entry)
-                for key, entry in data_model.buffers_format.items()
-            }
-            if self.write_buffers is False:
-                for key in out_buffers:
-                    excluded_buffers.append(key)
-            vb_offset: int = 0
-            for part in component.parts:
-                print(f"Processing {part.fullname} " + "-" * 10)
-                # XXX:: This system duplicates textures when 2 parts share them.
-                # We should probably imitate that link on the export folder and lock it behind a toggle
-                for t in part.textures:
-                    source = t.path
-                    dest = self.destination / (t.fullname + t.extension)
-                    self.files_to_copy.append((source, dest))
+        self.files_to_copy = [
+            (texture.path, self.destination / (texture.fullname + texture.extension))
+            for component in self.mod_file.components
+            for part in component.parts
+            for texture in part.textures
+        ]
+        if not (self.write_buffers or self.write_ini):
+            return
 
-                if component.draw_vb == "":
-                    continue
-                part_ib: NumpyBuffer = NumpyBuffer(data_model.buffers_format["IB"])
-                ib_offset: int = 0
-                for entry in part.objects:
-                    print(f"Processing {entry.name}...")
-                    v_count: int = 0
-                    if len(entry.obj.data.polygons) == 0:
-                        continue
-                    self.verify_mesh_requirements(
-                        part.objects[0].obj,
-                        entry.obj,
-                        entry.mesh,
-                        data_model.buffers_format,
-                        excluded_buffers,
-                    )
-                    gen_buffers, v_count = data_model.get_data(
-                        bpy.context,
-                        None,
-                        entry.obj,
-                        entry.mesh,
-                        excluded_buffers,
-                        data_model.mirror_mesh,
-                    )
-                    if gen_buffers["IB"].data is not None:
-                        gen_buffers["IB"].data["INDEX"] += vb_offset
-                        entry.index_count = len(gen_buffers["IB"].data)
-                        part_ib.append(gen_buffers["IB"])
-                    for k, v in out_buffers.items():
-                        if k not in gen_buffers:
-                            continue
-                        v.append(gen_buffers[k])
-                    vb_offset += v_count
-                    entry.vertex_count = v_count
-                    part.vertex_count += v_count
-                    component.vertex_count += v_count
-                    entry.index_offset = ib_offset
-                    ib_offset += entry.index_count
-                if part_ib.data is None or len(part_ib) == 0:
-                    print(f"Skipping {part.fullname}.ib due to no index data.")
-                    continue
-                self.files_to_write[self.destination / (part.fullname + ".ib")] = (
-                    part_ib.data
-                )
-            if self.outline_optimization and len(out_buffers) > 0:
-                self.optimize_outlines(out_buffers)
-            for key, buffer in out_buffers.items():
-                if key == "IB":
-                    continue
-                self.files_to_write[
-                    self.destination / (component.fullname + key + ".buf")
-                ] = buffer.data
-            component.strides = {
-                k.lower(): v.stride
-                for k, v in data_model.buffers_format.items()
-                if k != "IB"
-            }
+        for component in self.mod_file.components:
+            if component.draw_vb and component.parts:
+                self._generate_component_buffers(component)
+
+    def _generate_component_buffers(self, component: Component) -> None:
+        first_part = component.parts[0]
+        model = DataModelXXMI.from_obj(
+            first_part.objects[0].obj if first_part.objects else None,
+            self.game,
+            self.normalize_weights,
+            component.blend_vb,
+            component.texcoord_vb,
+        )
+
+        chunks: dict[str, list[NDArray]] = {key: [] for key in model.buffers_format}
+        vertex_offset = 0
+        for part in component.parts:
+            vertex_offset = self._generate_part_buffers(
+                part, model, chunks, vertex_offset
+            )
+
+        component.vertex_count = vertex_offset
+        component.strides = {
+            key.lower(): layout.stride
+            for key, layout in model.buffers_format.items()
+            if key != "IB"
+        }
+        if not self.write_buffers:
+            return
+
+        buffers = {
+            key: NumpyBuffer(layout, data=self._join_chunks(chunks[key]))
+            for key, layout in model.buffers_format.items()
+        }
+        if self.outline_optimization and chunks["IB"]:
+            self.optimize_outlines(buffers)
+        for key, buffer in buffers.items():
+            if key != "IB" and buffer.data is not None:
+                path = self.destination / (component.fullname + key + ".buf")
+                self.files_to_write[path] = buffer.data
+
+    def _generate_part_buffers(
+        self,
+        part: Part,
+        model: DataModelXXMI,
+        chunks: dict[str, list[NDArray]],
+        vertex_offset: int,
+    ) -> int:
+        print(f"Processing {part.fullname} " + "-" * 10)
+        part_indices: list[NDArray] = []
+        index_offset = 0
+        for entry in part.objects:
+            if not entry.mesh.polygons:
+                continue
+
+            print(f"Processing {entry.name}...")
+            self.verify_mesh_requirements(entry.obj, entry.mesh, model.buffers_format)
+            generated, entry.vertex_count = model.get_data(
+                self.context, None, entry.obj, entry.mesh, [], model.mirror_mesh
+            )
+
+            part.vertex_count += entry.vertex_count
+            indices = generated["IB"].data
+            entry.index_offset = index_offset
+            entry.index_count = len(indices) if indices is not None else 0
+            index_offset += entry.index_count
+
+            if self.write_buffers:
+                if indices is not None:
+                    indices["INDEX"] += vertex_offset
+                    part_indices.append(indices)
+                for key, buffer in generated.items():
+                    if buffer.data is not None and (
+                        key != "IB" or self.outline_optimization
+                    ):
+                        chunks[key].append(buffer.data)
+            vertex_offset += entry.vertex_count
+
+        if part_indices:
+            path = self.destination / (part.fullname + ".ib")
+            self.files_to_write[path] = self._join_chunks(part_indices)
+        return vertex_offset
+
+    @staticmethod
+    def _join_chunks(chunks: list[NDArray]) -> NDArray | None:
+        if not chunks:
+            return None
+        if len(chunks) == 1:
+            return chunks[0]
+        return numpy.concatenate(chunks)
 
     def verify_mesh_requirements(
         self,
-        main_obj: Object,
         obj: Object,
         mesh: Mesh,
         buffers_format: dict[str, BufferLayout],
-        excluded_buffers: list[str],
     ) -> None:
         """Checks for format requirements in specific layouts"""
         semantics_to_check: list[BufferSemantic] = [
             semantic
-            for key, buffer_layout in buffers_format.items()
-            for semantic in buffer_layout.semantics
-            if key not in excluded_buffers
+            for layout in buffers_format.values()
+            for semantic in layout.semantics
         ]
         missing_uvs: list[str] = []
         missing_colors: list[str] = []
@@ -337,7 +341,10 @@ class ModExporter:
             abs_name: str = sem.abstract.get_name()
             if (
                 abs_enum == Semantic.Color
-                and mesh.vertex_colors.get(abs_name) is None
+                and (
+                    not hasattr(mesh, "vertex_colors")
+                    or mesh.vertex_colors.get(abs_name) is None
+                )
                 and mesh.color_attributes.get(abs_name) is None
             ):
                 missing_colors.append(abs_name)
@@ -387,11 +394,7 @@ class ModExporter:
         print("Generating .ini file")
         addon_path: Path = Path(__file__).parent.parent
         templates_paths: list[Path] = [addon_path / "templates"]
-        if (
-            self.template != Path("")
-            and isinstance(self.template, Path)
-            and self.template.exists()
-        ):
+        if self.template is not None and self.template.is_file():
             templates_paths.insert(0, self.template.parent)
             template_name = self.template.name
         env: Environment = Environment(
@@ -607,7 +610,7 @@ class ModExporter:
     def write_files(self) -> None:
         """Write the files to the destination."""
         self.destination.mkdir(parents=True, exist_ok=True)
-        print("Writen files: ")
+        print("Writing files:")
         for file_path, content in self.files_to_write.items():
             try:
                 print(f" - {file_path.name}")
@@ -618,42 +621,74 @@ class ModExporter:
                     content.tofile(file_path)
             except OSError as e:
                 raise Fatal(f"Error writing file {file_path}: {e}")
-        if not self.copy_textures:
-            return
-        for src, dest in self.files_to_copy:
+        if self.copy_textures:
+            self._write_textures()
+
+    def _write_textures(self) -> None:
+        for source, destination in self.files_to_copy:
             try:
-                if not dest.exists():
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                if dest.exists():
-                    print(f" - {dest.name} skipped.")
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                if not self.ignore_existing_textures:
+                    self._replace_texture(source, destination)
+                elif not self._copy_new_texture(source, destination):
+                    print(f" - {destination.name} skipped.")
                     continue
-                shutil.copy(src, dest)
-                print(f" - {dest.name}")
-            except Exception as e:
-                raise Fatal(f"Error copying file {src} to {dest}: {e}")
+                print(f" - {destination.name}")
+            except OSError as error:
+                raise Fatal(
+                    f"Error copying file {source} to {destination}: {error}"
+                ) from error
+
+    @staticmethod
+    def _replace_texture(source: Path, destination: Path) -> None:
+        with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as file:
+            temporary = Path(file.name)
+
+        try:
+            shutil.copy(source, temporary)
+            temporary.replace(destination)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    @staticmethod
+    def _copy_new_texture(source: Path, destination: Path) -> bool:
+        try:
+            output = destination.open("xb")
+        except FileExistsError:
+            return False
+
+        try:
+            with output, source.open("rb") as input_file:
+                shutil.copyfileobj(input_file, output)
+            shutil.copymode(source, destination)
+        except OSError:
+            destination.unlink(missing_ok=True)
+            raise
+        return True
 
     def cleanup(self) -> None:
-        """Cleanup after the exporter."""
-        for obj in self.__objs_to_cleanup:
-            obj.to_mesh_clear()
-            if not isinstance(obj.data, Mesh):
-                continue
-            obj.data.update()
+        for owner, original in self._mesh_owners:
+            owner.to_mesh_clear()
+            if isinstance(original.data, Mesh):
+                original.data.update()
+        self._mesh_owners.clear()
 
     def export(self) -> None:
-        """Export the mod file."""
-        start: float = time.time()
-        if len(self.mod_file.components) == 0:
-            raise Fatal("No components found to export. Aborting export.")
-        print(f"Exporting {self.mod_name} to {self.destination}")
-        self.generate_buffers()
-        self.generate_ini()
-        self.write_files()
-        self.cleanup()
-        print()
+        start = time.perf_counter()
+        try:
+            if not self.mod_file.components:
+                raise Fatal("No components found to export.")
+            print(f"Exporting {self.mod_name} to {self.destination}")
+            self.generate_buffers()
+            self.generate_ini()
+            self.write_files()
+        finally:
+            self.cleanup()
+
+        elapsed = time.perf_counter() - start
         self.operator.report(
             {"INFO"},
-            f"Exported {self.mod_name} to {self.destination} in {(time.time() - start):2f} seconds",
+            f"Exported {self.mod_name} to {self.destination} in {elapsed:.2f} seconds",
         )
 
     def load_hashes(self, path: Path) -> list[dict]:

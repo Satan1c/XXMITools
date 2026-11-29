@@ -8,6 +8,7 @@ from .export_ops import (
     Export3DMigoto,
     Export3DMigotoXXMI,
     XXMIProperties,
+    draw_texture_export_options,
 )
 from .import_ops import (
     ClearSemanticRemapList,
@@ -418,11 +419,7 @@ class XXMI_PT_SidePanelExportSettings(XXMISidebarOptionsPanelBase, Panel):
         col.prop(xxmi, "apply_modifiers_and_shapekeys")
         col.prop(xxmi, "normalize_weights")
         col.separator()
-        col.prop(xxmi, "copy_textures")
-        if xxmi.copy_textures:
-            box_tex = col.box()
-            box_tex.prop(xxmi, "no_ramps")
-            box_tex.prop(xxmi, "ignore_duplicate_textures")
+        draw_texture_export_options(col, xxmi)
         col.prop(xxmi, "write_buffers")
         col.prop(xxmi, "write_ini")
         if xxmi.write_ini:
