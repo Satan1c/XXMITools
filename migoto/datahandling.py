@@ -1,12 +1,14 @@
 import json
 import os
 import re
+from collections.abc import Iterator
+from itertools import chain
 from pathlib import Path
 
 
 import bmesh
 import bpy
-from bpy.types import Context, Mesh, Object, Operator
+from bpy.types import Collection, Context, Mesh, Object, Operator
 from bpy_extras.io_utils import axis_conversion
 from mathutils import Vector
 
@@ -24,9 +26,32 @@ from .datastructures import (
 
 def migoto_props(obj: Object) -> dict:
     props = {}
-    for source in [*obj.users_collection, obj]:
-        props |= {k: v for k, v in source.items() if k.startswith("3DMigoto:")}
+    sources = chain((obj,), reversed(obj.users_collection), _parent_collections(obj))
+    for source in sources:
+        for key, value in source.items():
+            if key.startswith("3DMigoto:"):
+                props.setdefault(key, value)
+
     return props
+
+
+def _parent_collections(obj: Object) -> Iterator[Collection]:
+    collections = set(obj.users_collection)
+    if not collections:
+        return
+
+    # Visit nearer ancestors first so their properties take precedence.
+    users = bpy.data.user_map(key_types={"COLLECTION"}, value_types={"COLLECTION"})
+    seen = collections.copy()
+    while collections:
+        collections = {
+            parent
+            for collection in collections
+            for parent in users.get(collection, ())
+            if parent.children.get(collection.name) == collection
+        } - seen
+        seen.update(collections)
+        yield from sorted(collections, key=lambda collection: collection.name_full)
 
 
 def new_custom_attribute_int(mesh: Mesh, layer_name: str):

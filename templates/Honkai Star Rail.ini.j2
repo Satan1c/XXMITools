@@ -89,7 +89,7 @@
             match_first_index = {{ part.first_index }}
             ib = Resource{{ part.fullname }}IB
             {% for entry in part.objects if entry.vertex_count > 0 %}
-                {% if loop.previtem and loop.previtem.collection_name != entry.collection_name %}
+                {% if entry.collection_name and (loop.first or loop.previtem.collection_name != entry.collection_name) %}
                     ; {{ entry.collection_name }}
                 {% endif %}
                 ; {{ entry.name }} ({{ entry.vertex_count }})

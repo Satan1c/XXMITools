@@ -2,6 +2,7 @@ import json
 import shutil
 import tempfile
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -116,33 +117,40 @@ class ModExporter:
             self.mod_name, components, self.hash_data, self.game, self.credit
         )
         geometry_needed = self.write_buffers or self.write_ini
-        candidates = self._candidate_objects() if geometry_needed else []
+        candidates = set()
+        if geometry_needed:
+            candidates = {
+                obj
+                for obj in self.context.scene.objects
+                if obj.type == "MESH" and self._include_object(obj)
+            }
         for component in HashJsonData(hash_path, self.hash_data).components:
-            if geometry_needed and component.draw_vb and not any(
-                obj.name.startswith(component.fullname) for obj in candidates
-            ):
-                continue
+            prepare_geometry = geometry_needed and bool(component.draw_vb)
+            if prepare_geometry:
+                part_collections = [
+                    self._part_collection(part) for part in component.parts
+                ]
+                if not any(
+                    obj.name.startswith(component.fullname) for obj in candidates
+                ) and not any(
+                    collection and candidates.intersection(collection.all_objects)
+                    for collection in part_collections
+                ):
+                    continue
 
-            for part in component.parts:
+            for index, part in enumerate(component.parts):
                 if not self.copy_textures:
                     part.textures.clear()
-                if geometry_needed and component.draw_vb:
+                if prepare_geometry:
                     self._prepare_part(
-                        part, candidates, self._exports_shape_keys(component)
+                        part,
+                        part_collections[index],
+                        candidates,
+                        self._exports_shape_keys(component),
                     )
             components.append(component)
 
         return mod_file
-
-    def _candidate_objects(self) -> list[Object]:
-        scene_objects = self.context.scene.objects
-        if not any(obj.name.startswith(self.mod_name) for obj in scene_objects):
-            raise Fatal(
-                "Cannot find matching objects. "
-                "Make sure the dump folder and objects have matching names."
-            )
-
-        return [obj for obj in scene_objects if self._include_object(obj)]
 
     def _include_object(self, obj: Object) -> bool:
         return (
@@ -155,20 +163,9 @@ class ModExporter:
             component.position_vb and component.blend_vb
         )
 
-    def _prepare_part(
-        self, part: Part, candidates: list[Object], export_keys: bool
-    ) -> None:
-        matches = [obj for obj in candidates if obj.name.startswith(part.fullname)]
-        if not matches:
-            raise Fatal(f"Cannot find object {part.fullname} in the scene.")
-        if len(matches) > 1:
-            raise Fatal(f"Found multiple objects with the name {part.fullname}.")
-
-        main_obj = matches[0]
-        props = migoto_props(main_obj)
-        part.first_index = props.get("3DMigoto:FirstIndex", part.first_index)
-        part.index_count = props.get("3DMigoto:IndexCount", part.index_count)
-
+    def _part_collection(self, part: Part) -> Collection | None:
+        if collection := bpy.data.collections.get(part.fullname):
+            return collection
         prefix = part.fullname.lower()
         collections = [
             collection
@@ -177,42 +174,73 @@ class ModExporter:
         ]
         if len(collections) > 1:
             raise Fatal(f"Found multiple collections with the name {part.fullname}.")
-        self._collect_part_meshes(
-            main_obj, collections[0] if collections else None, part.objects, export_keys
-        )
+        return collections[0] if collections else None
 
-    def _collect_part_meshes(
+    def _prepare_part(
         self,
-        main_obj: Object,
+        part: Part,
         collection: Collection | None,
-        destination: list[SubObj],
+        candidates: set[Object],
         export_keys: bool,
-        depth: int = 0,
     ) -> None:
-        """Recursively get all objects from a collection and its sub-collections."""
-        if destination == []:
-            final_mesh: Mesh = self.process_mesh(main_obj, main_obj, export_keys)
-            destination.append(SubObj("", depth, main_obj.name, main_obj, final_mesh))
+        entries = list(self._part_meshes(collection, candidates))
+        main_obj = self._part_reference(part, collection, entries, candidates)
+        part.reference_obj = main_obj
+        props = migoto_props(main_obj)
+        part.first_index = props.get("3DMigoto:FirstIndex", part.first_index)
+        part.index_count = props.get("3DMigoto:IndexCount", part.index_count)
+
+        if not any(obj == main_obj for obj, _, _ in entries):
+            entries.insert(0, (main_obj, "", 0))
+
+        seen = set()
+        for obj, collection_name, depth in entries:
+            if obj in seen:
+                continue
+            seen.add(obj)
+            mesh = self.process_mesh(main_obj, obj, export_keys)
+            part.objects.append(SubObj(collection_name, depth, obj.name, obj, mesh))
+
+    def _part_reference(
+        self,
+        part: Part,
+        collection: Collection | None,
+        entries: list[tuple[Object, str, int]],
+        candidates: set[Object],
+    ) -> Object:
+        exact = self.context.scene.objects.get(part.fullname)
+        if collection is not None and "3DMigoto:VBLayout" in collection and entries:
+            return next((obj for obj, _, _ in entries if obj == exact), entries[0][0])
+
+        if exact in candidates:
+            return exact
+
+        matches = [obj for obj in candidates if obj.name.startswith(part.fullname)]
+        if len(matches) == 1:
+            return matches[0]
+
+        for obj, _, _ in entries:
+            if "3DMigoto:VBLayout" in migoto_props(obj):
+                return obj
+        if matches:
+            raise Fatal(f"Found multiple objects with the name {part.fullname}.")
+        raise Fatal(f"Cannot find an export mesh for {part.fullname} in the scene.")
+
+    def _part_meshes(
+        self,
+        collection: Collection | None,
+        candidates: set[Object],
+        depth: int = 0,
+    ) -> Iterator[tuple[Object, str, int]]:
         if collection is None:
             return
 
-        sorted_objs = sorted(
-            (
-                obj
-                for obj in collection.objects
-                if obj.type == "MESH" and obj != main_obj and self._include_object(obj)
-            ),
-            key=lambda obj: obj.name,
-        )
-        for obj in sorted_objs:
-            final_mesh = self.process_mesh(main_obj, obj, export_keys)
-            destination.append(
-                SubObj(collection.name, depth, obj.name, obj, final_mesh)
-            )
+        collection_name = collection.name if depth else ""
+        for obj in sorted(collection.objects, key=lambda obj: obj.name):
+            if obj in candidates:
+                yield obj, collection_name, depth
         for child in collection.children:
-            self._collect_part_meshes(
-                main_obj, child, destination, export_keys, depth + 1
-            )
+            yield from self._part_meshes(child, candidates, depth + 1)
 
     def process_mesh(self, main_obj: Object, obj: Object, export_keys: bool) -> Mesh:
         """Process the mesh of the object."""
@@ -290,7 +318,7 @@ class ModExporter:
     def _generate_component_buffers(self, component: Component) -> None:
         first_part = component.parts[0]
         model = DataModelXXMI.from_obj(
-            first_part.objects[0].obj if first_part.objects else None,
+            first_part.reference_obj,
             self.game,
             self.normalize_weights,
             component.blend_vb,

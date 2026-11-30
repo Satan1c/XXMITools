@@ -61,7 +61,8 @@ def _sparse_deltas(
     delta = _coordinates(block) - _coordinates(block.relative_key)
     # One input vertex can occur more than once after the exporter splits UV seams.
     delta = delta[entry.vertex_ids]
-    main = part.objects[0].obj
+    main = part.reference_obj
+    assert main is not None
     if main != entry.obj:
         transform = main.matrix_world.inverted() @ entry.obj.matrix_world
         delta = delta @ numpy.asarray(transform.to_3x3(), dtype=numpy.float32).T

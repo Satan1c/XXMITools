@@ -42,6 +42,7 @@ class Part:
     index_count: int = 0
     first_vertex: int = 0
     vertex_count: int = 0
+    reference_obj: Object | None = None
 
     def __hash__(self):
         return hash(
