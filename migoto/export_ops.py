@@ -186,8 +186,8 @@ class XXMIProperties(PropertyGroup):
     )
     export_shapekeys: BoolProperty(
         name="Export shape keys",
-        description="Exports marked shape keys for the selected object. Also generates the necessary sections in ini file",
-        default=False,
+        description="Export DEFORM and CUSTOM shape keys and their INI resources for Zenless Zone Zero",
+        default=True,
     )
     batch_pattern: StringProperty(
         name="Batch pattern",
@@ -278,6 +278,7 @@ def export_mod(
         outline_gate_divergence=settings.outline_gate_divergence,
         outline_custom_normals=settings.outline_custom_normals,
         apply_modifiers=settings.apply_modifiers_and_shapekeys,
+        export_shapekeys=settings.export_shapekeys,
         normalize_weights=settings.normalize_weights,
         write_buffers=settings.write_buffers,
         write_ini=settings.write_ini,
@@ -313,6 +314,8 @@ class Export3DMigotoXXMI(Operator, ExportHelper):
         col.prop(xxmi, "ignore_hidden")
         col.prop(xxmi, "only_selected")
         col.prop(xxmi, "apply_modifiers_and_shapekeys")
+        if xxmi.game == "ZenlessZoneZero":
+            col.prop(xxmi, "export_shapekeys")
         col.prop(xxmi, "normalize_weights")
         col.separator()
         draw_texture_export_options(col, xxmi)
@@ -331,7 +334,6 @@ class Export3DMigotoXXMI(Operator, ExportHelper):
         if xxmi.game == "ZenlessZoneZero":
             col_2.prop(xxmi, "outline_gate_divergence")
         col_2.prop(xxmi, "outline_custom_normals")
-        # col.prop(xxmi, 'export_shapekeys')
         # col.prop(xxmi, "export_materials")
 
     def execute(self, context):

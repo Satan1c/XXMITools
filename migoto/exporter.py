@@ -12,6 +12,8 @@ from numpy.typing import NDArray
 
 from .. import ADDON_VERSION
 from ..libs.jinja2 import Environment, FileSystemLoader
+from ..libs.jinja2.ext import ExprStmtExtension
+from . import shape_key_export
 from .data.byte_buffer import (
     AbstractSemantic,
     BufferLayout,
@@ -59,8 +61,7 @@ class ModExporter:
     outline_rounding_precision: int = 8
     outline_gate_divergence: float = 14.0
     outline_custom_normals: bool = False
-    # Internal / not implemented
-    ignore_muted_shape_keys: bool = False
+    export_shapekeys: bool = False
     # Output
     mod_name: str = ""
     hash_data: list[dict] = field(default_factory=list)
@@ -69,6 +70,8 @@ class ModExporter:
     files_to_copy: list[tuple[Path, Path]] = field(init=False)
 
     def __post_init__(self) -> None:
+        self.export_shapekeys &= self.game == GameEnum.ZenlessZoneZero
+        self._temporary_meshes: list[Mesh] = []
         self._mesh_owners: list[tuple[Object, Object]] = []
         self._depsgraph: Depsgraph = self.context.evaluated_depsgraph_get()
         self._selected = (
@@ -124,7 +127,9 @@ class ModExporter:
                 if not self.copy_textures:
                     part.textures.clear()
                 if geometry_needed and component.draw_vb:
-                    self._prepare_part(part, candidates)
+                    self._prepare_part(
+                        part, candidates, self._exports_shape_keys(component)
+                    )
             components.append(component)
 
         return mod_file
@@ -145,7 +150,14 @@ class ModExporter:
             and (not self.ignore_hidden or obj.visible_get())
         )
 
-    def _prepare_part(self, part: Part, candidates: list[Object]) -> None:
+    def _exports_shape_keys(self, component: Component) -> bool:
+        return self.export_shapekeys and bool(
+            component.position_vb and component.blend_vb
+        )
+
+    def _prepare_part(
+        self, part: Part, candidates: list[Object], export_keys: bool
+    ) -> None:
         matches = [obj for obj in candidates if obj.name.startswith(part.fullname)]
         if not matches:
             raise Fatal(f"Cannot find object {part.fullname} in the scene.")
@@ -165,18 +177,21 @@ class ModExporter:
         ]
         if len(collections) > 1:
             raise Fatal(f"Found multiple collections with the name {part.fullname}.")
-        self._collect_part_meshes(main_obj, collections[0] if collections else None, part.objects)
+        self._collect_part_meshes(
+            main_obj, collections[0] if collections else None, part.objects, export_keys
+        )
 
     def _collect_part_meshes(
         self,
         main_obj: Object,
         collection: Collection | None,
         destination: list[SubObj],
+        export_keys: bool,
         depth: int = 0,
     ) -> None:
         """Recursively get all objects from a collection and its sub-collections."""
         if destination == []:
-            final_mesh: Mesh = self.process_mesh(main_obj, main_obj)
+            final_mesh: Mesh = self.process_mesh(main_obj, main_obj, export_keys)
             destination.append(SubObj("", depth, main_obj.name, main_obj, final_mesh))
         if collection is None:
             return
@@ -190,20 +205,18 @@ class ModExporter:
             key=lambda obj: obj.name,
         )
         for obj in sorted_objs:
-            final_mesh = self.process_mesh(main_obj, obj)
+            final_mesh = self.process_mesh(main_obj, obj, export_keys)
             destination.append(
                 SubObj(collection.name, depth, obj.name, obj, final_mesh)
             )
         for child in collection.children:
-            self._collect_part_meshes(main_obj, child, destination, depth + 1)
+            self._collect_part_meshes(
+                main_obj, child, destination, export_keys, depth + 1
+            )
 
-    def process_mesh(self, main_obj: Object, obj: Object) -> Mesh:
+    def process_mesh(self, main_obj: Object, obj: Object, export_keys: bool) -> Mesh:
         """Process the mesh of the object."""
-        owner = obj.evaluated_get(self._depsgraph) if self.apply_modifiers else obj
-        final_mesh = owner.to_mesh()
-        if final_mesh is None:
-            raise Fatal(f"Object {obj.name} cannot be converted to an export mesh.")
-        self._mesh_owners.append((owner, obj))
+        final_mesh = self._mesh_for_export(obj, export_keys)
 
         if main_obj != obj:
             final_mesh.transform(obj.matrix_world)
@@ -219,6 +232,45 @@ class ModExporter:
                     if group.group in masked_groups:
                         group.weight = 0.0
         return final_mesh
+
+    def _mesh_for_export(self, obj: Object, export_keys: bool) -> Mesh:
+        if self.apply_modifiers and self.export_shapekeys:
+            return self._evaluated_mesh_copy(obj, export_keys)
+
+        owner = obj.evaluated_get(self._depsgraph) if self.apply_modifiers else obj
+        mesh = owner.to_mesh()
+        if mesh is None:
+            raise Fatal(f"Object {obj.name} cannot be converted to an export mesh.")
+        self._mesh_owners.append((owner, obj))
+        return mesh
+
+    def _evaluated_mesh_copy(self, obj: Object, export_keys: bool) -> Mesh:
+        keys = shape_key_export.matching_keys(obj.data.shape_keys) if export_keys else {}
+        unmuted = [block for block in keys.values() if not block.mute]
+
+        try:
+            # Exported keys are applied by ZZMI, so keep them out of the base mesh.
+            for block in unmuted:
+                block.mute = True
+            if unmuted:
+                self._depsgraph.update()
+            evaluated = obj.evaluated_get(self._depsgraph)
+            # Updating the depsgraph for another object can invalidate evaluated meshes.
+            mesh = bpy.data.meshes.new_from_object(
+                evaluated, preserve_all_data_layers=True, depsgraph=self._depsgraph
+            )
+            self._temporary_meshes.append(mesh)
+        finally:
+            for block in unmuted:
+                block.mute = False
+
+        if keys and not shape_key_export.has_matching_topology(obj.data, mesh):
+            raise Fatal(
+                f"Modifiers change the topology of {obj.name}. "
+                "Disable those modifiers or turn off Apply modifiers and shapekeys "
+                "to export shape keys."
+            )
+        return mesh
 
     def generate_buffers(self) -> None:
         self.files_to_write = {}
@@ -258,6 +310,13 @@ class ModExporter:
             for key, layout in model.buffers_format.items()
             if key != "IB"
         }
+        if self._exports_shape_keys(component):
+            shape_buffers = shape_key_export.build_buffers(component, model.mirror_mesh)
+            if self.write_buffers:
+                for key, buffer in shape_buffers.items():
+                    path = self.destination / (component.fullname + key + ".buf")
+                    self.files_to_write[path] = buffer
+
         if not self.write_buffers:
             return
 
@@ -288,9 +347,14 @@ class ModExporter:
 
             print(f"Processing {entry.name}...")
             self.verify_mesh_requirements(entry.obj, entry.mesh, model.buffers_format)
-            generated, entry.vertex_count = model.get_data(
+            generated, vertex_ids = model.get_data(
                 self.context, None, entry.obj, entry.mesh, [], model.mirror_mesh
             )
+
+            entry.vertex_count = len(vertex_ids)
+            if self.export_shapekeys:
+                entry.vertex_ids = vertex_ids
+                entry.vertex_offset = vertex_offset
 
             part.vertex_count += entry.vertex_count
             indices = generated["IB"].data
@@ -672,6 +736,9 @@ class ModExporter:
             if isinstance(original.data, Mesh):
                 original.data.update()
         self._mesh_owners.clear()
+        for mesh in self._temporary_meshes:
+            bpy.data.meshes.remove(mesh)
+        self._temporary_meshes.clear()
 
     def export(self) -> None:
         start = time.perf_counter()

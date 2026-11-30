@@ -411,6 +411,8 @@ class XXMI_PT_SidePanelExportSettings(XXMISidebarOptionsPanelBase, Panel):
         col.prop(xxmi, "ignore_hidden")
         col.prop(xxmi, "only_selected")
         col.prop(xxmi, "apply_modifiers_and_shapekeys")
+        if xxmi.game == "ZenlessZoneZero":
+            col.prop(xxmi, "export_shapekeys")
         col.prop(xxmi, "normalize_weights")
         col.separator()
         draw_texture_export_options(col, xxmi)
@@ -440,7 +442,6 @@ class XXMI_PT_SidePanelExportSettings(XXMISidebarOptionsPanelBase, Panel):
         if xxmi.game == "ZenlessZoneZero":
             col_2.prop(xxmi, "outline_gate_divergence")
         col_2.prop(xxmi, "outline_custom_normals")
-        # col.prop(xxmi, 'export_shapekeys')
         # col.prop(xxmi, "export_materials")
 
 

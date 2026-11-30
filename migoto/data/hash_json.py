@@ -2,6 +2,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 from bpy.types import Mesh, Object
+from numpy.typing import NDArray
 
 from .byte_buffer import MigotoFormat
 
@@ -16,6 +17,8 @@ class SubObj:
     vertex_count: int = 0
     index_count: int = 0
     index_offset: int = 0
+    vertex_offset: int = 0
+    vertex_ids: NDArray | None = None
 
 
 @dataclass
@@ -62,6 +65,10 @@ class Component:
     ib: str
     vertex_count: int = 0
     strides: dict[str, int] = field(default_factory=dict)
+    sk_deltas_vb: str = ""
+    sk_deltas_count: int = 0
+    sk_count: int = 0
+    sk_overrides: list[float] = field(default_factory=list)
 
 
 class HashJsonData:
@@ -111,6 +118,7 @@ class HashJsonData:
                     blend_vb=comp.get("blend_vb", ""),
                     texcoord_vb=comp.get("texcoord_vb", ""),
                     ib=comp.get("ib", ""),
+                    sk_deltas_vb=comp.get("sk_deltas_vb", ""),
                 )
             )
         return comps

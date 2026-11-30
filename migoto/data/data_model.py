@@ -177,7 +177,7 @@ class DataModel(object):
         mesh: Mesh,
         excluded_buffers: list[str],
         mirror_mesh: bool = False,
-    ) -> tuple[dict[str, NumpyBuffer], int]:
+    ) -> tuple[dict[str, NumpyBuffer], NDArray]:
         try:
             index_data, vertex_buffer = self.export_data(
                 context, collection, mesh, excluded_buffers, mirror_mesh
@@ -187,7 +187,9 @@ class DataModel(object):
                 f"Failed to calculate tangents! Ensure the mesh({obj.name}) has at least 1 UV map called 'TEXCOORD.xy'"
             )
         buffers = self.build_buffers(index_data, vertex_buffer, excluded_buffers)
-        return buffers, len(vertex_buffer)
+        vertex_ids = vertex_buffer.get_field(AbstractSemantic(Semantic.VertexId))
+        assert vertex_ids is not None
+        return buffers, vertex_ids
 
     def build_buffers(
         self, index_data, vertex_buffer, excluded_buffers
