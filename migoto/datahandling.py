@@ -1,6 +1,7 @@
 import json
 import os
 import re
+from collections import defaultdict
 from collections.abc import Iterator
 from itertools import chain
 from pathlib import Path
@@ -41,7 +42,8 @@ def _parent_collections(obj: Object) -> Iterator[Collection]:
         return
 
     # Visit nearer ancestors first so their properties take precedence.
-    users = bpy.data.user_map(key_types={"COLLECTION"}, value_types={"COLLECTION"})
+    # Scanning only collections is much cheaper than a full user_map.
+    users = _collection_parents()
     seen = collections.copy()
     while collections:
         collections = {
@@ -52,6 +54,16 @@ def _parent_collections(obj: Object) -> Iterator[Collection]:
         } - seen
         seen.update(collections)
         yield from sorted(collections, key=lambda collection: collection.name_full)
+
+
+def _collection_parents() -> dict[Collection, set[Collection]]:
+    # Scene master collections are left out, as in bpy.data.user_map.
+    parents = defaultdict(set)
+    for parent in bpy.data.collections:
+        for child in parent.children:
+            parents[child].add(parent)
+
+    return parents
 
 
 def new_custom_attribute_int(mesh: Mesh, layer_name: str):
