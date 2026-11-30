@@ -188,7 +188,11 @@ class DataModel(object):
             )
         buffers = self.build_buffers(index_data, vertex_buffer, excluded_buffers)
         vertex_ids = vertex_buffer.get_field(AbstractSemantic(Semantic.VertexId))
-        assert vertex_ids is not None
+        if vertex_ids is None:
+            raise Fatal(
+                f"Vertex data of {obj.name} has no VertexId field, "
+                "check the VBLayout in the object's 3DMigoto properties"
+            )
         return buffers, vertex_ids
 
     def build_buffers(
