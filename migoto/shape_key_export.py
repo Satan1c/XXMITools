@@ -99,9 +99,10 @@ def _set_vanilla_ranges(
     )
 
 
-def build_buffers(component: Component, mirror_mesh: bool) -> dict[str, NDArray]:
+def _keyed_objects(
+    component: Component,
+) -> list[tuple[Part, SubObj, dict[tuple[str, int], ShapeKey]]]:
     keyed_objects = []
-    key_ids = set()
     for part in component.parts:
         for entry in part.objects:
             if entry.vertex_ids is None:
@@ -109,9 +110,51 @@ def build_buffers(component: Component, mirror_mesh: bool) -> dict[str, NDArray]
             keys = matching_keys(entry.obj.data.shape_keys)
             if keys:
                 keyed_objects.append((part, entry, keys))
-                key_ids.update(keys)
+    return keyed_objects
 
-    ordered_ids = sorted(key_ids, key=lambda key: (key[0] != "DEFORM", key[1]))
+
+def _ordered_key_ids(keyed_objects: list) -> list[tuple[str, int]]:
+    key_ids = set()
+    for _, _, keys in keyed_objects:
+        key_ids.update(keys)
+    return sorted(key_ids, key=lambda key: (key[0] != "DEFORM", key[1]))
+
+
+def _pack_key(
+    keyed_objects: list, key: tuple[str, int], mirror_mesh: bool
+) -> tuple[float, list[NDArray]]:
+    entries = [
+        (part, entry, keys[key])
+        for part, entry, keys in keyed_objects
+        if key in keys
+    ]
+    block = entries[0][2]
+    override = 0.0 if block.mute else float(block.value)
+
+    sparse = [
+        _sparse_deltas(part, entry, block, mirror_mesh)
+        for part, entry, block in entries
+    ]
+    return override, sparse
+
+
+def _store_results(
+    component: Component,
+    key_ids: list[tuple[str, int]],
+    overrides: list[float],
+    identity: NDArray,
+    total: int,
+) -> None:
+    _set_vanilla_ranges(component, key_ids, identity)
+    component.sk_overrides = overrides
+    component.sk_count = len(key_ids)
+    component.sk_deltas_count = total
+    component.strides["skdeltas"] = _DELTA_DTYPE.itemsize
+
+
+def build_buffers(component: Component, mirror_mesh: bool) -> dict[str, NDArray]:
+    keyed_objects = _keyed_objects(component)
+    ordered_ids = _ordered_key_ids(keyed_objects)
     if not ordered_ids:
         return {}
 
@@ -120,18 +163,9 @@ def build_buffers(component: Component, mirror_mesh: bool) -> dict[str, NDArray]
     chunks = []
     offset = 0
     for i, key in enumerate(ordered_ids):
-        entries = [
-            (part, entry, keys[key])
-            for part, entry, keys in keyed_objects
-            if key in keys
-        ]
-        block = entries[0][2]
-        overrides.append(0.0 if block.mute else float(block.value))
+        override, sparse = _pack_key(keyed_objects, key, mirror_mesh)
+        overrides.append(override)
 
-        sparse = [
-            _sparse_deltas(part, entry, block, mirror_mesh)
-            for part, entry, block in entries
-        ]
         count = sum(map(len, sparse))
         identity["offset"][i] = offset
         identity["count"][i] = count
@@ -141,9 +175,5 @@ def build_buffers(component: Component, mirror_mesh: bool) -> dict[str, NDArray]
     if not offset:
         return {}
 
-    _set_vanilla_ranges(component, ordered_ids, identity)
-    component.sk_overrides = overrides
-    component.sk_count = len(ordered_ids)
-    component.sk_deltas_count = offset
-    component.strides["skdeltas"] = _DELTA_DTYPE.itemsize
+    _store_results(component, ordered_ids, overrides, identity, offset)
     return {"SKDeltas": numpy.concatenate(chunks), "SKIdentity": identity}

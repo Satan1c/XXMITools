@@ -273,32 +273,48 @@ class ModExporter:
         return mesh
 
     def _evaluated_mesh_copy(self, obj: Object, export_keys: bool) -> Mesh:
-        keys = shape_key_export.matching_keys(obj.data.shape_keys) if export_keys else {}
+        keys = self._exported_keys(obj, export_keys)
         unmuted = [block for block in keys.values() if not block.mute]
 
         try:
-            # Exported keys are applied by ZZMI, so keep them out of the base mesh.
-            for block in unmuted:
-                block.mute = True
-            if unmuted:
-                self._depsgraph.update()
-            evaluated = obj.evaluated_get(self._depsgraph)
-            # Updating the depsgraph for another object can invalidate evaluated meshes.
-            mesh = bpy.data.meshes.new_from_object(
-                evaluated, preserve_all_data_layers=True, depsgraph=self._depsgraph
-            )
-            self._temporary_meshes.append(mesh)
+            mesh = self._evaluate_with_muted(obj, unmuted)
         finally:
             for block in unmuted:
                 block.mute = False
 
-        if keys and not shape_key_export.has_matching_topology(obj.data, mesh):
+        if keys:
+            self._require_matching_topology(obj, mesh)
+        return mesh
+
+    @staticmethod
+    def _exported_keys(obj: Object, export_keys: bool) -> dict:
+        if not export_keys:
+            return {}
+        return shape_key_export.matching_keys(obj.data.shape_keys)
+
+    def _evaluate_with_muted(self, obj: Object, unmuted: list) -> Mesh:
+        # Exported keys are applied by ZZMI, so keep them out of the base mesh.
+        for block in unmuted:
+            block.mute = True
+        if unmuted:
+            self._depsgraph.update()
+
+        evaluated = obj.evaluated_get(self._depsgraph)
+        # Updating the depsgraph for another object can invalidate evaluated meshes.
+        mesh = bpy.data.meshes.new_from_object(
+            evaluated, preserve_all_data_layers=True, depsgraph=self._depsgraph
+        )
+        self._temporary_meshes.append(mesh)
+        return mesh
+
+    @staticmethod
+    def _require_matching_topology(obj: Object, mesh: Mesh) -> None:
+        if not shape_key_export.has_matching_topology(obj.data, mesh):
             raise Fatal(
                 f"Modifiers change the topology of {obj.name}. "
                 "Disable those modifiers or turn off Apply modifiers and shapekeys "
                 "to export shape keys."
             )
-        return mesh
 
     def generate_buffers(self) -> None:
         self.files_to_write = {}
