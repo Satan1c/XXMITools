@@ -1,263 +1,263 @@
 {% extends "base.ini.j2" %}
 
 {% block constantscredit %}
-    {#- the header section is never trimmed, so the credit-less output keeps its blank line #}
-    {% if credit != "" %}
-        [Constants]
-        global $active = 0
-        global $creditinfo = 0
+	{#- the header section is never trimmed, so the credit-less output keeps its blank line #}
+	{% if credit != "" %}
+		[Constants]
+		global $active = 0
+		global $creditinfo = 0
 
-        [Present]
-        post $active = 0
-        run = CommandListCreditInfo
-    {% else %}
+		[Present]
+		post $active = 0
+		run = CommandListCreditInfo
+	{% else %}
 
-    {% endif %}
+	{% endif %}
 {% endblock %}
 
 {% block commandlistscredit %}
-    {% if credit != "" %}
-        [CommandListCreditInfo]
-        if $creditinfo == 0 && $active > 0
-            pre Resource\ShaderFixes\help.ini\Notification = ResourceCreditInfo
-            pre run = CustomShader\ShaderFixes\help.ini\FormatText
-            pre $\ShaderFixes\help.ini\notification_timeout = time + 5.0
-            $creditinfo = 1
-        endif
-    {% endif %}
+	{% if credit != "" %}
+		[CommandListCreditInfo]
+		if $creditinfo == 0 && $active > 0
+			pre Resource\ShaderFixes\help.ini\Notification = ResourceCreditInfo
+			pre run = CustomShader\ShaderFixes\help.ini\FormatText
+			pre $\ShaderFixes\help.ini\notification_timeout = time + 5.0
+			$creditinfo = 1
+		endif
+	{% endif %}
 {% endblock %}
 
 {% block resourcecredit %}
-    {% if credit != "" %}
-        [ResourceCreditInfo]
-        type = Buffer
-        data = "Created by {{ credit }}"
-    {% endif %}
+	{% if credit != "" %}
+		[ResourceCreditInfo]
+		type = Buffer
+		data = "Created by {{ credit }}"
+	{% endif %}
 {% endblock %}
 
 {% block overridesbuffers %}
-    {% for component in mod_file.components if component.blend_vb != "" and component.position_vb != "" and component.vertex_count > 0 %}
-        {% set res = "Resource" ~ component.fullname %}
-        [TextureOverride{{ component.fullname }}Blend]
-        hash = {{ component.blend_vb }}
-        handling = skip
-        {% if credit != "" %}
-            $active = 1
-        {% endif %}
-        if DRAW_TYPE == 2 || DRAW_TYPE == 4
-            vb1 = {{ res }}Texcoord
-            vb2 = {{ res }}Blend
-            CheckTextureOverride = ib
-            run = RestoreInitialTextures
-        elif DRAW_TYPE == 1
-            {% if component.sk_deltas_count %}
-                {{ res }}ShapeKeyResult = copy {{ res }}Position
-                Resource\ZZMI\SKBase = ref {{ res }}ShapeKeyResult
-                Resource\ZZMI\SKDeltas = ref {{ res }}SKDeltas
-                Resource\ZZMI\SKIdentity = ref {{ res }}SKIdentity
-                Resource\ZZMI\SKMultipliers = ref {{ res }}SKMultipliers
-                Resource\ZZMI\SKOverrides = ref {{ res }}SKOverrides
-                $\ZZMI\sk_deltas_count = {{ component.sk_deltas_count }}
-                run = CommandList\ZZMI\ApplyShapeKeys
-                vb0 = ref {{ res }}Position
-                vb0 = ref {{ res }}ShapeKeyResult unless_null
-            {% else %}
-                vb0 = {{ res }}Position
-            {% endif %}
-            vb2 = {{ res }}Blend
-            Draw = {{ component.vertex_count }}, 0
-        endif
+	{% for component in mod_file.components if component.blend_vb != "" and component.position_vb != "" and component.vertex_count > 0 %}
+		{% set res = "Resource" ~ component.fullname %}
+		[TextureOverride{{ component.fullname }}Blend]
+		hash = {{ component.blend_vb }}
+		handling = skip
+		{% if credit != "" %}
+			$active = 1
+		{% endif %}
+		if DRAW_TYPE == 2 || DRAW_TYPE == 4
+			vb1 = {{ res }}Texcoord
+			vb2 = {{ res }}Blend
+			CheckTextureOverride = ib
+			run = RestoreInitialTextures
+		elif DRAW_TYPE == 1
+			{% if component.sk_deltas_count %}
+				{{ res }}ShapeKeyResult = copy {{ res }}Position
+				Resource\ZZMI\SKBase = ref {{ res }}ShapeKeyResult
+				Resource\ZZMI\SKDeltas = ref {{ res }}SKDeltas
+				Resource\ZZMI\SKIdentity = ref {{ res }}SKIdentity
+				Resource\ZZMI\SKMultipliers = ref {{ res }}SKMultipliers
+				Resource\ZZMI\SKOverrides = ref {{ res }}SKOverrides
+				$\ZZMI\sk_deltas_count = {{ component.sk_deltas_count }}
+				run = CommandList\ZZMI\ApplyShapeKeys
+				vb0 = ref {{ res }}Position
+				vb0 = ref {{ res }}ShapeKeyResult unless_null
+			{% else %}
+				vb0 = {{ res }}Position
+			{% endif %}
+			vb2 = {{ res }}Blend
+			Draw = {{ component.vertex_count }}, 0
+		endif
 
-        [TextureOverride{{ component.fullname }}Texcoord]
-        hash = {{ component.texcoord_vb }}
-        vb1 = {{ res }}Texcoord
+		[TextureOverride{{ component.fullname }}Texcoord]
+		hash = {{ component.texcoord_vb }}
+		vb1 = {{ res }}Texcoord
 
-        {% if component.sk_deltas_vb != "" and component.sk_deltas_count %}
-            [TextureOverride{{ component.fullname }}SKDeltas]
-            hash = {{ component.sk_deltas_vb }}
-            if DRAW_TYPE == 8
-                Resource\ZZMI\SKIdentity = ref {{ res }}SKIdentity
-                Resource\ZZMI\SKMultipliers = ref {{ res }}SKMultipliers
-                run = CommandList\ZZMI\GatherSKData
-            endif
-        {% endif %}
+		{% if component.sk_deltas_vb != "" and component.sk_deltas_count %}
+			[TextureOverride{{ component.fullname }}SKDeltas]
+			hash = {{ component.sk_deltas_vb }}
+			if DRAW_TYPE == 8
+				Resource\ZZMI\SKIdentity = ref {{ res }}SKIdentity
+				Resource\ZZMI\SKMultipliers = ref {{ res }}SKMultipliers
+				run = CommandList\ZZMI\GatherSKData
+			endif
+		{% endif %}
 
-        [TextureOverride{{ component.fullname }}VertexLimitRaise]
-        hash = {{ component.draw_vb }}
-        override_vertex_count = {{ component.vertex_count }}
-        override_byte_stride = {{ component.strides.position }}
-    {% endfor %}
+		[TextureOverride{{ component.fullname }}VertexLimitRaise]
+		hash = {{ component.draw_vb }}
+		override_vertex_count = {{ component.vertex_count }}
+		override_byte_stride = {{ component.strides.position }}
+	{% endfor %}
 {% endblock %}
 
 {% macro slotfix_role(name) -%}
-    {%- set key = name|lower -%}
-    {%- if key == "diffuse" -%}
-        Diffuse
-    {%- elif key == "normalmap" -%}
-        NormalMap
-    {%- elif key == "lightmap" -%}
-        LightMap
-    {%- elif key == "materialmap" -%}
-        MaterialMap
-    {%- elif key.startswith("glow") -%}
-        GlowMap
-    {%- elif key.startswith("wenginefx") -%}
-        WengineFx
-    {%- endif -%}
+	{%- set key = name|lower -%}
+	{%- if key == "diffuse" -%}
+		Diffuse
+	{%- elif key == "normalmap" -%}
+		NormalMap
+	{%- elif key == "lightmap" -%}
+		LightMap
+	{%- elif key == "materialmap" -%}
+		MaterialMap
+	{%- elif key.startswith("glow") -%}
+		GlowMap
+	{%- elif key.startswith("wenginefx") -%}
+		WengineFx
+	{%- endif -%}
 {%- endmacro %}
 
 {% set color_spaces = {
-    "Diffuse": "sRGB",
-    "GlowMap": "sRGB",
-    "WengineFx": "sRGB",
-    "NormalMap": "Linear",
-    "LightMap": "Linear",
-    "MaterialMap": "Linear",
+	"Diffuse": "sRGB",
+	"GlowMap": "sRGB",
+	"WengineFx": "sRGB",
+	"NormalMap": "Linear",
+	"LightMap": "Linear",
+	"MaterialMap": "Linear",
 } %}
 
 {% macro strided_buffer(name, type, stride, filename) %}
-    [Resource{{ name }}]
-    type = {{ type }}
-    stride = {{ stride }}
-    filename = {{ filename }}
+	[Resource{{ name }}]
+	type = {{ type }}
+	stride = {{ stride }}
+	filename = {{ filename }}
 {% endmacro %}
 
 {% macro match_part(part) %}
-    match_first_index = {{ part.first_index }}
-    {% if part.index_count > 0 %}
-        match_index_count = {{ part.index_count }}
-    {% endif %}
+	match_first_index = {{ part.first_index }}
+	{% if part.index_count > 0 %}
+		match_index_count = {{ part.index_count }}
+	{% endif %}
 {% endmacro %}
 
 {% macro bind_textures(part) %}
-    {% set slotfix_roles = [] %}
-    {% for texture in part.textures %}
-        {% if texture.dhash %}
-            ps-t[Filter{{ texture.fullname }}] = ref Resource{{ texture.fullname }}
-        {% else %}
-            {% set role = slotfix_role(texture.name) %}
-            {% if role and role not in slotfix_roles %}
-                {% do slotfix_roles.append(role) %}
-                Resource\ZZMI\{{ role }} = ref Resource{{ texture.fullname }}
-            {% endif %}
-        {% endif %}
-    {% endfor %}
-    {% if slotfix_roles %}
-        run = CommandList\ZZMI\SetTextures
-    {% endif %}
+	{% set slotfix_roles = [] %}
+	{% for texture in part.textures %}
+		{% if texture.dhash %}
+			ps-t[Filter{{ texture.fullname }}] = ref Resource{{ texture.fullname }}
+		{% else %}
+			{% set role = slotfix_role(texture.name) %}
+			{% if role and role not in slotfix_roles %}
+				{% do slotfix_roles.append(role) %}
+				Resource\ZZMI\{{ role }} = ref Resource{{ texture.fullname }}
+			{% endif %}
+		{% endif %}
+	{% endfor %}
+	{% if slotfix_roles %}
+		run = CommandList\ZZMI\SetTextures
+	{% endif %}
 {% endmacro %}
 
 {% block overridesibs %}
-    {% for component in mod_file.components if component.ib != "" %}
-        {% if component.position_vb != "" %}
-            {% for part in component.parts %}
-                [TextureOverride{{ part.fullname }}]
-                hash = {{ component.ib }}
-                {{ match_part(part) -}}
-                {% if part.vertex_count > 0 %}
-                    handling = skip
-                    ib = Resource{{ part.fullname }}IB
-                {% endif %}
-                {{ bind_textures(part) }}
-                {%- for entry in part.objects if entry.index_count > 0 %}
-                    {% if entry.collection_name and (loop.first or loop.previtem.collection_name != entry.collection_name) %}
-                        ; {{ entry.collection_name }}
-                    {% endif %}
-                    ; {{ entry.name }} ({{ entry.vertex_count }})
-                    DrawIndexed = {{ entry.index_count}}, {{ entry.index_offset }}, 0
-                {% endfor %}
-            {% endfor %}
-        {% else %}
-            {% for part in component.parts if part.textures %}
-                [TextureOverride{{ part.fullname }}{{ "Blend" if component.blend_vb else "IB" }}]
-                hash = {{ component.blend_vb or component.ib }}
-                {% if loop.length > 1 %}
-                    {{ match_part(part) -}}
-                {% endif %}
-                {{ bind_textures(part) }}
-            {% endfor %}
-        {% endif %}
-    {% endfor %}
+	{% for component in mod_file.components if component.ib != "" %}
+		{% if component.position_vb != "" %}
+			{% for part in component.parts %}
+				[TextureOverride{{ part.fullname }}]
+				hash = {{ component.ib }}
+				{{ match_part(part) -}}
+				{% if part.vertex_count > 0 %}
+					handling = skip
+					ib = Resource{{ part.fullname }}IB
+				{% endif %}
+				{{ bind_textures(part) }}
+				{%- for entry in part.objects if entry.index_count > 0 %}
+					{% if entry.collection_name and (loop.first or loop.previtem.collection_name != entry.collection_name) %}
+						; {{ entry.collection_name }}
+					{% endif %}
+					; {{ entry.name }} ({{ entry.vertex_count }})
+					DrawIndexed = {{ entry.index_count}}, {{ entry.index_offset }}, 0
+				{% endfor %}
+			{% endfor %}
+		{% else %}
+			{% for part in component.parts if part.textures %}
+				[TextureOverride{{ part.fullname }}{{ "Blend" if component.blend_vb else "IB" }}]
+				hash = {{ component.blend_vb or component.ib }}
+				{% if loop.length > 1 %}
+					{{ match_part(part) -}}
+				{% endif %}
+				{{ bind_textures(part) }}
+			{% endfor %}
+		{% endif %}
+	{% endfor %}
 {% endblock  %}
 
 {% block resourcebuffers %}
-    {% for component in mod_file.components if component.draw_vb != "" and component.position_vb != "" and component.vertex_count > 0 %}
-        {% set name = component.fullname %}
-        {% if component.strides %}
-            {{ strided_buffer(name ~ "Position", "Buffer", component.strides.position, name ~ "Position.buf") }}
-            {% if component.blend_vb != "" and component.texcoord_vb != "" %}
-                {{ strided_buffer(name ~ "Blend", "Buffer", component.strides.blend, name ~ "Blend.buf") }}
-                {#- the blank line that follows the shape key block is the only separator wanted here #}
-                {{ strided_buffer(name ~ "Texcoord", "Buffer", component.strides.texcoord, name ~ "Texcoord.buf") -}}
-            {% endif %}
-        {% endif %}
-        {% if component.sk_deltas_count %}
-            {{ strided_buffer(name ~ "ShapeKeyResult", "RWByteAddressBuffer", component.strides.position, name ~ "Position.buf") }}
-            {{ strided_buffer(name ~ "SKDeltas", "StructuredBuffer", component.strides.skdeltas, name ~ "SKDeltas.buf") }}
-            [Resource{{ name }}SKIdentity]
-            type = Buffer
-            format = R32G32B32A32_UINT
-            filename = {{ name }}SKIdentity.buf
+	{% for component in mod_file.components if component.draw_vb != "" and component.position_vb != "" and component.vertex_count > 0 %}
+		{% set name = component.fullname %}
+		{% if component.strides %}
+			{{ strided_buffer(name ~ "Position", "Buffer", component.strides.position, name ~ "Position.buf") }}
+			{% if component.blend_vb != "" and component.texcoord_vb != "" %}
+				{{ strided_buffer(name ~ "Blend", "Buffer", component.strides.blend, name ~ "Blend.buf") }}
+				{#- the blank line that follows the shape key block is the only separator wanted here #}
+				{{ strided_buffer(name ~ "Texcoord", "Buffer", component.strides.texcoord, name ~ "Texcoord.buf") -}}
+			{% endif %}
+		{% endif %}
+		{% if component.sk_deltas_count %}
+			{{ strided_buffer(name ~ "ShapeKeyResult", "RWByteAddressBuffer", component.strides.position, name ~ "Position.buf") }}
+			{{ strided_buffer(name ~ "SKDeltas", "StructuredBuffer", component.strides.skdeltas, name ~ "SKDeltas.buf") }}
+			[Resource{{ name }}SKIdentity]
+			type = Buffer
+			format = R32G32B32A32_UINT
+			filename = {{ name }}SKIdentity.buf
 
-            [Resource{{ name }}SKMultipliers]
-            type = RWBuffer
-            format = R32_FLOAT
-            array = {{ component.sk_count }}
+			[Resource{{ name }}SKMultipliers]
+			type = RWBuffer
+			format = R32_FLOAT
+			array = {{ component.sk_count }}
 
-            [Resource{{ name }}SKOverrides]
-            type = RWBuffer
-            format = R32_FLOAT
-            array = {{ component.sk_count }}
-            data ={% for o in component.sk_overrides %} {{ o }}{% endfor %}
-        {% endif %}
+			[Resource{{ name }}SKOverrides]
+			type = RWBuffer
+			format = R32_FLOAT
+			array = {{ component.sk_count }}
+			data ={% for o in component.sk_overrides %} {{ o }}{% endfor %}
+		{% endif %}
 
-        {% for part in component.parts %}
-            [Resource{{ part.fullname }}IB]
-            type = Buffer
-            format = DXGI_FORMAT_R32_UINT
-            filename = {{ part.fullname }}.ib
-        {% endfor %}
-    {% endfor %}
+		{% for part in component.parts %}
+			[Resource{{ part.fullname }}IB]
+			type = Buffer
+			format = DXGI_FORMAT_R32_UINT
+			filename = {{ part.fullname }}.ib
+		{% endfor %}
+	{% endfor %}
 {% endblock %}
 
 {% block resourcetextures %}
-    {% for component in mod_file.components %}
-        {% for part in component.parts %}
-            {% for texture in part.textures %}
-                {% set role = slotfix_role(texture.name) %}
-                [Resource{{ part.fullname }}{{ texture.name }}]
-                {% if role %}
-                    color_space = {{ color_spaces[role] }}
-                {% endif %}
-                filename = {{ part.fullname }}{{ texture.name }}{{ texture.extension }}
+	{% for component in mod_file.components %}
+		{% for part in component.parts %}
+			{% for texture in part.textures %}
+				{% set role = slotfix_role(texture.name) %}
+				[Resource{{ part.fullname }}{{ texture.name }}]
+				{% if role %}
+					color_space = {{ color_spaces[role] }}
+				{% endif %}
+				filename = {{ part.fullname }}{{ texture.name }}{{ texture.extension }}
 
-                {% if texture.dhash %}
-                    [Filter{{ texture.fullname }}]
-                    match_dhash = {{ texture.dhash }}
-                    {% if texture.format %}
-                        match_format = {{ texture.format }}
-                    {% endif %}
-                {% endif %}
-            {% endfor %}
-        {% endfor %}
-    {% endfor %}
+				{% if texture.dhash %}
+					[Filter{{ texture.fullname }}]
+					match_dhash = {{ texture.dhash }}
+					{% if texture.format %}
+						match_format = {{ texture.format }}
+					{% endif %}
+				{% endif %}
+			{% endfor %}
+		{% endfor %}
+	{% endfor %}
 {% endblock %}
 
 {% block constants %}
-    {{- self.constantscredit() -}}
+	{{- self.constantscredit() -}}
 {% endblock %}
 
 {% block overrides %}
-    {{- self.overridesbuffers() -}}
-    {{- self.overridesibs() -}}
+	{{- self.overridesbuffers() -}}
+	{{- self.overridesibs() -}}
 {% endblock %}
 
 {% block commandlists %}
-    {{- self.commandlistscredit() -}}
+	{{- self.commandlistscredit() -}}
 {% endblock %}
 
 {% block resources %}
-    {{- self.resourcebuffers() -}}
-    {{- self.resourcetextures() -}}
-    {{- self.resourcecredit() -}}
+	{{- self.resourcebuffers() -}}
+	{{- self.resourcetextures() -}}
+	{{- self.resourcecredit() -}}
 {% endblock %}
