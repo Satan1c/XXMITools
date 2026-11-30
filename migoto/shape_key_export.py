@@ -5,6 +5,7 @@ from bpy.types import Key, Mesh, ShapeKey
 from numpy.typing import NDArray
 
 from .data.hash_json import Component, Part, SubObj
+from .datahandling import migoto_props
 
 _KEY_NAME = re.compile(r"(DEFORM|CUSTOM)[ _\-.]?(\d{1,4})", re.IGNORECASE)
 
@@ -85,8 +86,9 @@ def _set_vanilla_ranges(
 
     for part in component.parts:
         for entry in part.objects:
-            offsets = entry.obj.get("3DMigoto:SKOffsets", ())
-            counts = entry.obj.get("3DMigoto:SKCounts", ())
+            props = migoto_props(entry.obj)
+            offsets = props.get("3DMigoto:SKOffsets", ())
+            counts = props.get("3DMigoto:SKCounts", ())
             if len(offsets) == len(counts) == vanilla_count:
                 identity["old_offset"][:vanilla_count] = offsets
                 identity["old_count"][:vanilla_count] = counts
