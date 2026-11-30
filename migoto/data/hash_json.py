@@ -4,6 +4,7 @@ from pathlib import Path
 from bpy.types import Mesh, Object
 from numpy.typing import NDArray
 
+from ..datastructures import Fatal
 from .byte_buffer import MigotoFormat
 
 
@@ -131,6 +132,10 @@ class HashJsonData:
         index_counts = comp.get("object_index_counts")
         texture_metadata = comp.get("textures", {})
         fmt_path = self.path.parent / (name + comp["component_name"] + ".fmt")
+        fmt_blocks: list[MigotoFormat] = []
+        if index_counts is None and fmt_path.is_file():
+            with open(fmt_path) as fmt_file:
+                fmt_blocks = MigotoFormat.from_multi_fmt_file(fmt_file)
         for i, (tex_hashes, obj_index, obj_class) in enumerate(
             zip(
                 comp["texture_hashes"],
@@ -143,8 +148,12 @@ class HashJsonData:
             if index_counts is not None:
                 index_count, first_index = index_counts[i], obj_index
             elif fmt_path.is_file():
-                with open(fmt_path) as fmt_file:
-                    fmt = MigotoFormat.from_multi_fmt_file(fmt_file)[i]
+                if i >= len(fmt_blocks):
+                    raise Fatal(
+                        f"{fmt_path.name} has {len(fmt_blocks)} blocks, "
+                        f"but hash.json lists part {part_fullname} as block {i}"
+                    )
+                fmt = fmt_blocks[i]
                 index_count, first_index = fmt.index_count, fmt.first_index
             else:
                 ib_path = self.path.parent.glob(part_fullname + "-ib" + "*.txt")

@@ -108,14 +108,16 @@ def _find_fmt(paths: ImportPaths) -> tuple[Path | None, int | None]:
 
 
 def _split_parts(
-    paths: ImportPaths,
+    paths: ImportPaths, formats_cache: dict[Path, list[MigotoFormat]]
 ) -> list[tuple[str, ImportPaths, MigotoFormat | None]]:
     name = _component_name_from_paths(paths)
     fmt_path, block = _find_fmt(paths)
     if fmt_path is None:
         return [(name, paths, None)]
-    with open(fmt_path) as fmt_file:
-        formats = MigotoFormat.from_multi_fmt_file(fmt_file)
+    if fmt_path not in formats_cache:
+        with open(fmt_path) as fmt_file:
+            formats_cache[fmt_path] = MigotoFormat.from_multi_fmt_file(fmt_file)
+    formats = formats_cache[fmt_path]
     if block is None:
         return [(name + chr(ord("A") + i), paths, f) for i, f in enumerate(formats)]
     if block >= len(formats):
@@ -166,7 +168,10 @@ class ObjectImporter:
 
         # We use lists to ensure the order is kept
         grouped_paths: dict[str, list[tuple[ImportPaths, MigotoFormat | None]]] = {}
-        entries = [e for p in cfg.import_paths for e in _split_parts(p)]
+        formats_cache: dict[Path, list[MigotoFormat]] = {}
+        entries = [
+            e for p in cfg.import_paths for e in _split_parts(p, formats_cache)
+        ]
         if cfg.merge_meshes and hash_json_data is not None:
             for component in hash_json_data.components:
                 # TODO: Either reimplement this section as traditional import dealt with merged meshes or
