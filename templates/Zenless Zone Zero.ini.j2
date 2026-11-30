@@ -107,7 +107,7 @@
 {% endblock %}
 
 {% macro bind_textures(part) %}
-    {% for texture in part.textures %}
+    {% for texture in part.textures if texture.dhash %}
         ps-t[Filter{{ texture.fullname }}] = ref Resource{{ texture.fullname }}
     {% endfor %}
 {% endmacro %}
@@ -228,10 +228,12 @@
                 {% endif %}
                 filename = {{ part.fullname }}{{ texture.name }}{{ texture.extension }}
 
-                [Filter{{ texture.fullname }}]
-                match_dhash = {{ texture.dhash }}
-                {% if texture.format %}
-                    match_format = {{ texture.format }}
+                {% if texture.dhash %}
+                    [Filter{{ texture.fullname }}]
+                    match_dhash = {{ texture.dhash }}
+                    {% if texture.format %}
+                        match_format = {{ texture.format }}
+                    {% endif %}
                 {% endif %}
             {% endfor %}
         {% endfor %}

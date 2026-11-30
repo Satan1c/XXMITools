@@ -496,14 +496,6 @@ class ModExporter:
             lstrip_blocks=True,
         )
         template = env.get_template(template_name)
-        zzmi_template = GameEnum.ZenlessZoneZero + ".ini.j2"
-        default_zzmi = (
-            template_name == "default.ini.j2" and self.game == GameEnum.ZenlessZoneZero
-        )
-        if default_zzmi or template_name == zzmi_template:
-            zzmi_path = Path(env.get_template(zzmi_template).filename)
-            if zzmi_path == addon_path / "templates" / zzmi_template:
-                self._validate_texture_filters()
 
         print(f"Using template {template_name}")
         ini_file: INI_file = INI_file(
@@ -519,22 +511,6 @@ class ModExporter:
         ini_file.clean_up_indentation()
         ini_body: str = str(ini_file)
         self.files_to_write[self.destination / (self.mod_name + ".ini")] = ini_body
-
-    def _validate_texture_filters(self) -> None:
-        missing = [
-            texture.fullname
-            for component in self.mod_file.components
-            if component.ib
-            for part in component.parts
-            for texture in part.textures
-            if not texture.dhash
-        ]
-        if missing:
-            raise Fatal(
-                "Texture dHash missing from hash.json for "
-                + ", ".join(missing)
-                + ". Re-dump the model with dHash metadata or disable Copy textures."
-            )
 
     def optimize_outlines(self, output_buffs: dict[str, NumpyBuffer]) -> None:
         """Optimize the outlines of the meshes with angle-weighted normal averaging."""
