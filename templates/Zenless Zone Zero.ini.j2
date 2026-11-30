@@ -129,11 +129,7 @@
             ps-t[Filter{{ texture.fullname }}] = ref Resource{{ texture.fullname }}
         {% else %}
             {% set role = slotfix_role(texture.name) %}
-            {% if not role %}
-                ; {{ texture.fullname }}: no dhash and no SlotFix role
-            {% elif role in slotfix_roles %}
-                ; {{ texture.fullname }}: no dhash, SlotFix role {{ role }} is already bound
-            {% else %}
+            {% if role and role not in slotfix_roles %}
                 {% do slotfix_roles.append(role) %}
                 Resource\ZZMI\{{ role }} = ref Resource{{ texture.fullname }}
             {% endif %}
