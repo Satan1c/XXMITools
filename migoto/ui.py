@@ -513,7 +513,9 @@ class XXMI_PT_Object_properties(Panel):
         layout = self.layout
         if layout is None:
             return
-        layout.label(text=f"Custom properties for {self.props_sources(context)[-1].name}:")
+        layout.label(
+            text=f"Custom properties for {self.props_sources(context)[-1].name}:"
+        )
         row = layout.split(factor=0.3)
         col1 = row.column()
         col2 = row.column()
@@ -521,7 +523,11 @@ class XXMI_PT_Object_properties(Panel):
         props = self.props(context)
         for key in sorted(props):
             source = props[key]
-            icon = "OUTLINER_COLLECTION" if isinstance(source, bpy.types.Collection) else "NONE"
+            icon = (
+                "OUTLINER_COLLECTION"
+                if isinstance(source, bpy.types.Collection)
+                else "NONE"
+            )
             col1.label(text=key[len("3DMigoto:") :], icon=icon)
             col2.prop(source, f'["{key}"]', text="")
 
@@ -537,11 +543,17 @@ class XXMI_PT_Object_properties_tab(XXMI_PT_Object_properties, Panel):
 
     @staticmethod
     def props_sources(context) -> list:
-        return [*context.object.users_collection, context.object] if context.object else []
+        return (
+            [*context.object.users_collection, context.object]
+            if context.object
+            else []
+        )
 
     @classmethod
     def poll(cls, context):
-        return any(isinstance(s, bpy.types.Collection) for s in cls.props(context).values())
+        return any(
+            isinstance(s, bpy.types.Collection) for s in cls.props(context).values()
+        )
 
 
 # TODO:

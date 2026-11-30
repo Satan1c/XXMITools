@@ -1203,8 +1203,19 @@ class ImportXXMIDump(Operator, ImportHelper, IOOBJOrientationHelper):
         description="Where to keep the custom properties required for export",
         items=[
             ("NONE", "None", "Keep custom properties on imported meshes"),
-            ("EMPTY_MESHES", "Empty meshes", "Keep custom properties on emptied copies of dump meshes in a separate collection, imported meshes are placed in their part collections"),
-            ("COLLECTIONS", "Collections", "Keep custom properties on part collections. Properties set on a mesh override those of its collection on export"),
+            (
+                "EMPTY_MESHES",
+                "Empty meshes",
+                "Keep custom properties on emptied copies of dump meshes "
+                "in a separate collection, "
+                "imported meshes are placed in their part collections",
+            ),
+            (
+                "COLLECTIONS",
+                "Collections",
+                "Keep custom properties on part collections. "
+                "Properties set on a mesh override those of its collection on export",
+            ),
         ],
         default="COLLECTIONS",
     )
