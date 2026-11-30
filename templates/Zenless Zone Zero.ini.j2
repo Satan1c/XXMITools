@@ -90,11 +90,18 @@
 {% endblock %}
 
 {% macro slotfix_role(name) -%}
-    {%- if name in ["Diffuse", "NormalMap", "LightMap", "MaterialMap"] -%}
-        {{ name }}
-    {%- elif name.startswith("Glow") -%}
+    {%- set key = name|lower -%}
+    {%- if key == "diffuse" -%}
+        Diffuse
+    {%- elif key == "normalmap" -%}
+        NormalMap
+    {%- elif key == "lightmap" -%}
+        LightMap
+    {%- elif key == "materialmap" -%}
+        MaterialMap
+    {%- elif key.startswith("glow") -%}
         GlowMap
-    {%- elif name.startswith("WengineFx") -%}
+    {%- elif key.startswith("wenginefx") -%}
         WengineFx
     {%- endif -%}
 {%- endmacro %}
