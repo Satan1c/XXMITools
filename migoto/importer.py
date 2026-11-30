@@ -88,16 +88,39 @@ def _component_name_from_paths(paths: ImportPaths) -> str:
     return "unamed"
 
 
+def _find_fmt(paths: ImportPaths) -> tuple[Path | None, int | None]:
+    """
+    Locate the component .fmt and the IB block this buffer pair maps to.
+    A `<name>-ib.buf` uses every block of `<name>.fmt`, while a part buffer
+    `<name><letter>-ib=<hash>.buf` uses block `letter` of `<name>.fmt`.
+    """
+    name = _component_name_from_paths(paths)
+    folder = _extract_path(paths.vb_paths[0]).parent
+    fmt_path = folder / (name + ".fmt")
+    if fmt_path.is_file():
+        return fmt_path, None
+
+    fmt_path = folder / (name[:-1] + ".fmt")
+    if name[-1:].isupper() and fmt_path.is_file():
+        return fmt_path, ord(name[-1]) - ord("A")
+
+    return None, None
+
+
 def _split_parts(
     paths: ImportPaths,
 ) -> list[tuple[str, ImportPaths, MigotoFormat | None]]:
     name = _component_name_from_paths(paths)
-    fmt_path = _extract_path(paths.vb_paths[0]).parent / (name + ".fmt")
-    if not fmt_path.is_file():
+    fmt_path, block = _find_fmt(paths)
+    if fmt_path is None:
         return [(name, paths, None)]
     with open(fmt_path) as fmt_file:
         formats = MigotoFormat.from_multi_fmt_file(fmt_file)
-    return [(name + chr(ord("A") + i), paths, f) for i, f in enumerate(formats)]
+    if block is None:
+        return [(name + chr(ord("A") + i), paths, f) for i, f in enumerate(formats)]
+    if block >= len(formats):
+        raise Fatal(f"{fmt_path.name} has no index buffer block for part {name[-1]}")
+    return [(name, paths, formats[block])]
 
 
 class ObjectImporter:
@@ -214,7 +237,7 @@ class ObjectImporter:
 
             deltas_path = None
             if part_format is not None and use_bin:
-                component = _component_name_from_paths(p)
+                component = _find_fmt(p)[0].stem
                 candidate = vb_path.with_name(component + "-SKDeltas.buf")
                 if candidate.is_file():
                     deltas_path = candidate

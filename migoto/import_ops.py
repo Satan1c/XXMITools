@@ -1040,6 +1040,20 @@ class Import3DMigotoFrameAnalysis(Operator, ImportHelper, IOOBJOrientationHelper
         pass
 
 
+def find_fmt_index_buffers(fmt_path: Path) -> list[Path]:
+    legacy = fmt_path.with_name(fmt_path.stem + "-ib.buf")
+    if legacy.is_file():
+        return [legacy]
+
+    # gui_collect writes `<name><part letter>-ib.buf` with an optional `=<hash>` suffix
+    part_pattern = re.compile(
+        rf"{re.escape(fmt_path.stem)}[A-Z]-ib(=[0-9a-fA-F]+)?\.buf"
+    )
+    return sorted(
+        path for path in fmt_path.parent.iterdir() if part_pattern.fullmatch(path.name)
+    )
+
+
 class ImportXXMIDump(Operator, ImportHelper, IOOBJOrientationHelper):
     """Import a mesh dumped with XXMI Dump"""
 
@@ -1320,11 +1334,13 @@ class ImportXXMIDump(Operator, ImportHelper, IOOBJOrientationHelper):
                 continue
 
             vb_path = fmt_path.with_name(fmt_path.stem + "-vb.buf")
-            ib_path = fmt_path.with_name(fmt_path.stem + "-ib.buf")
-            for path in (vb_path, ib_path):
-                if not path.is_file():
-                    raise Fatal(f"Missing companion buffer: {path.name}")
-            ret.add(ImportPaths((str(vb_path),), str(ib_path), True, None))
+            if not vb_path.is_file():
+                raise Fatal(f"Missing companion buffer: {vb_path.name}")
+            ib_paths = find_fmt_index_buffers(fmt_path)
+            if not ib_paths:
+                raise Fatal(f"Missing companion buffer: {fmt_path.stem}-ib.buf")
+            for ib_path in ib_paths:
+                ret.add(ImportPaths((str(vb_path),), str(ib_path), True, None))
 
         files = set(text_files)
         if load_related:
@@ -1341,7 +1357,7 @@ class ImportXXMIDump(Operator, ImportHelper, IOOBJOrientationHelper):
 
         done = set()
         for filename in sorted(files):
-            if filename in done:
+            if filename in done or filename.endswith("SKDeltas.txt"):
                 continue
             match = buffer_pattern.search(filename)
             if match is None:
