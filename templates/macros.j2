@@ -1,0 +1,49 @@
+{% macro section(header, key_order) %}
+	{% filter trim %}
+		[{{ header }}]
+		{% for key in key_order if key in kwargs and kwargs[key] is defined and kwargs[key] is not none %}
+			{{ key }} = {{ kwargs[key] }}
+		{% endfor %}
+		{% for key, value in kwargs.items() if key not in key_order %}
+			{{ key }} = {{ value }}
+		{% endfor %}
+	{% endfilter %}
+{% endmacro %}
+
+{% macro resource(resource_name) %}
+	{# Other keys a [Resource] section accepts in XXMI's 3DMigoto (XXMI-Libs-Package v1.3.3):
+		byte_width, width, height, mips: int;
+		msaa, msaa_quality: int, Texture2D only;
+		depth: int, though the DLL currently applies it to height;
+		width_multiply, height_multiply: float;
+		bind_flags, misc_flags: flag names;
+		max_copies_per_frame: int.
+		Valid type values: Buffer, StructuredBuffer, AppendStructuredBuffer, ConsumeStructuredBuffer, ByteAddressBuffer,
+		Texture1D, Texture2D, Texture3D, TextureCube,
+		RWBuffer, RWStructuredBuffer, RWByteAddressBuffer, RWTexture1D, RWTexture2D, RWTexture3D.
+		data is ignored when filename is also set; an empty value counts as unset. #}
+	{% set known_keys = ["type", "stride", "format", "color_space", "filename", "array", "data"] %}
+	{% filter trim %}
+		{{ section("Resource" ~ resource_name, known_keys, **kwargs) }}
+	{% endfilter %}
+{% endmacro %}
+
+{# Filter sections also accept match_confidence: float, default 0.75. #}
+{% macro texture_filter(filter_name) %}
+	{% set known_keys = ["match_dhash", "match_format"] %}
+	{% filter trim %}
+		{{ section("Filter" ~ filter_name, known_keys, **kwargs) }}
+	{% endfilter %}
+{% endmacro %}
+
+{% macro buffer_resource(resource_name, buffer_type) %}
+	{% filter trim %}
+		{{ resource(resource_name, type=buffer_type, **kwargs) }}
+	{% endfilter %}
+{% endmacro %}
+
+{% macro texture_resource(resource_name) %}
+	{% filter trim %}
+		{{ resource(resource_name, **kwargs) }}
+	{% endfilter %}
+{% endmacro %}

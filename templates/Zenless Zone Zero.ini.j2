@@ -1,4 +1,5 @@
 {% extends "base.ini.j2" %}
+{% from "macros.j2" import resource, buffer_resource, texture_resource, texture_filter %}
 
 {% set has_credit = credit != "" %}
 {% set components_with_geometry = mod_file.components | selectattr("position_vb", "ne", "") | list %}
@@ -22,26 +23,7 @@
 	{% endfilter %}
 {% endmacro %}
 
-{% macro resource(resource_name) %}
-	{% set known_keys = ["type", "stride", "format", "color_space", "filename", "array", "data"] %}
-	{% filter trim %}
-		[Resource{{ resource_name }}]
-		{% for key in known_keys if key in kwargs and kwargs[key] is defined and kwargs[key] is not none %}
-			{{ key }} = {{ kwargs[key] }}
-		{% endfor %}
-		{% for key, value in kwargs.items() if key not in known_keys %}
-			{{ key }} = {{ value }}
-		{% endfor %}
-	{% endfilter %}
-{% endmacro %}
-
-{% macro buffer_resource(resource_name, buffer_type) %}
-	{% filter trim %}
-		{{ resource(resource_name, type=buffer_type, **kwargs) }}
-	{% endfilter %}
-{% endmacro %}
-
-{% macro texture_resource(texture, part) %}
+{% macro zzz_texture_resource(texture, part) %}
 	{% filter trim %}
 		{% set role = texture_role(texture.name) %}
 		{% set color_space = none %}
@@ -50,13 +32,9 @@
 		{% elif role %}
 			{% set color_space = "Linear" %}
 		{% endif %}
-		{{ resource(part.fullname ~ texture.name, color_space=color_space, filename=part.fullname ~ texture.name ~ texture.extension) }}
+		{{ texture_resource(part.fullname ~ texture.name, color_space=color_space, filename=part.fullname ~ texture.name ~ texture.extension) }}
 		{% if texture.dhash %}
-			[Filter{{ texture.fullname }}]
-			match_dhash = {{ texture.dhash }}
-			{% if texture.format %}
-				match_format = {{ texture.format }}
-			{% endif %}
+			{{ texture_filter(texture.fullname, match_dhash=texture.dhash, match_format=texture.format or none) }}
 		{% endif %}
 	{% endfilter %}
 {% endmacro %}
@@ -222,7 +200,7 @@
 		{% for component in mod_file.components %}
 			{% for part in component.parts %}
 				{% for texture in part.textures %}
-					{{ texture_resource(texture, part) }}
+					{{ zzz_texture_resource(texture, part) }}
 				{% endfor %}
 			{% endfor %}
 		{% endfor %}
