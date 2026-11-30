@@ -28,6 +28,8 @@ class TextureData:
     hash: str
     fullname: str
     path: Path
+    dhash: str = ""
+    format: str = ""
 
 
 @dataclass
@@ -126,6 +128,7 @@ class HashJsonData:
     def parse_parts(self, comp: dict, name: str) -> list[Part]:
         parts = []
         index_counts = comp.get("object_index_counts")
+        texture_metadata = comp.get("textures", {})
         fmt_path = self.path.parent / (name + comp["component_name"] + ".fmt")
         for i, (tex_hashes, obj_index, obj_class) in enumerate(
             zip(
@@ -135,7 +138,7 @@ class HashJsonData:
             )
         ):
             part_fullname = name + comp["component_name"] + obj_class
-            textures = self.parse_textures(tex_hashes, part_fullname)
+            textures = self.parse_textures(tex_hashes, part_fullname, texture_metadata)
             if index_counts is not None:
                 index_count, first_index = index_counts[i], obj_index
             elif fmt_path.is_file():
@@ -175,18 +178,21 @@ class HashJsonData:
         return index_count, first_index
 
     def parse_textures(
-        self, tex_hashes: list[list], part_fullname: str
+        self, tex_hashes: list[list], part_fullname: str, texture_metadata: dict
     ) -> list[TextureData]:
         textures = []
-        for name, ext, hash in tex_hashes:
+        for name, ext, texture_hash in tex_hashes:
             path = self.path.parent / (part_fullname + name + ext)
+            metadata = texture_metadata.get(texture_hash, {})
             textures.append(
                 TextureData(
                     name=name,
                     fullname=part_fullname + name,
                     extension=ext,
-                    hash=hash,
+                    hash=texture_hash,
                     path=path,
+                    dhash=metadata.get("dhash", ""),
+                    format=metadata.get("format", ""),
                 )
             )
         return textures

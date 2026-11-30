@@ -55,6 +55,7 @@
                 vb1 = Resource{{component.fullname}}Texcoord
                 vb2 = Resource{{component.fullname}}Blend
                 CheckTextureOverride = ib
+                run = RestoreInitialTextures
             elif DRAW_TYPE == 1
                 {% if component.sk_deltas_count %}
                     Resource{{ component.fullname }}ShapeKeyResult = copy Resource{{ component.fullname }}Position
@@ -100,42 +101,43 @@
                 $active = 1
             {% endif %}
             CheckTextureOverride = ib
+            run = RestoreInitialTextures
         {% endif %}
     {% endfor %}
 {% endblock %}
 
-{% block overridesibs %}
-     {% for component in mod_file.components if component.position_vb != "" %}
-        {% for part in component.parts %}
-            [TextureOverride{{ part.fullname }}]
-            hash = {{ component.ib }}
-            match_first_index = {{ part.first_index }}
-            {% if part.index_count > 0 %}
-              match_index_count = {{part.index_count}}
-            {% endif %}
-            {% if part.vertex_count > 0 %}
-                handling = skip
-                ib = Resource{{ part.fullname }}IB
-            {% endif %}
-            {% if part.textures|length > 0%}
-                {% for texture in part.textures %}
-                    Resource\ZZMI\{{ texture.name }} = ref Resource{{part.fullname}}{{ texture.name }}
-                {% endfor %}
-                run = CommandList\ZZMI\SetTextures
-            {% endif %}
-            {% for entry in part.objects if entry.vertex_count > 0 %}
-                {% if loop.previtem and loop.previtem.collection_name != entry.collection_name %}
-                    ; {{ entry.collection_name }}
-                {% endif %}
-                ; {{ entry.name }} ({{ entry.vertex_count }})
-                DrawIndexed = {{ entry.index_count}}, {{ entry.index_offset }}, 0
-            {% endfor %}
-        {% endfor %}
+{% macro bind_textures(part) %}
+    {% for texture in part.textures %}
+        ps-t[Filter{{ texture.fullname }}] = ref Resource{{ texture.fullname }}
     {% endfor %}
-    {% for component in mod_file.components if component.draw_vb == "" and component.position_vb == "" %}
-        {% set count = component.parts | selectattr('textures') | list | length %}
-        {% for part in component.parts %}
-            {% if part.textures|length > 0 %}
+{% endmacro %}
+
+{% block overridesibs %}
+    {% for component in mod_file.components if component.ib != "" %}
+        {% if component.position_vb != "" %}
+            {% for part in component.parts %}
+                [TextureOverride{{ part.fullname }}]
+                hash = {{ component.ib }}
+                match_first_index = {{ part.first_index }}
+                {% if part.index_count > 0 %}
+                    match_index_count = {{part.index_count}}
+                {% endif %}
+                {% if part.vertex_count > 0 %}
+                    handling = skip
+                    ib = Resource{{ part.fullname }}IB
+                {% endif %}
+                {{ bind_textures(part) }}
+                {%- for entry in part.objects if entry.index_count > 0 %}
+                    {% if loop.previtem and loop.previtem.collection_name != entry.collection_name %}
+                        ; {{ entry.collection_name }}
+                    {% endif %}
+                    ; {{ entry.name }} ({{ entry.vertex_count }})
+                    DrawIndexed = {{ entry.index_count}}, {{ entry.index_offset }}, 0
+                {% endfor %}
+            {% endfor %}
+        {% else %}
+            {% set count = component.parts | selectattr('textures') | list | length %}
+            {% for part in component.parts if part.textures|length > 0 %}
                 {% if component.blend_vb %}
                     [TextureOverride{{part.fullname}}Blend]
                     hash = {{component.blend_vb }}
@@ -149,12 +151,9 @@
                         match_index_count = {{ part.index_count }}
                     {% endif %}
                 {% endif %}
-                {% for texture in part.textures %}
-                    Resource\ZZMI\{{ texture.name }} = ref Resource{{ part.fullname }}{{ texture.name }}
-                {% endfor %}
-                run = CommandList\ZZMI\SetTextures
-            {%endif%}
-        {% endfor %}
+                {{ bind_textures(part) }}
+            {% endfor %}
+        {% endif %}
     {% endfor %}
 {% endblock  %}
 
@@ -222,7 +221,18 @@
         {% for part in component.parts %}
             {% for texture in part.textures %}
                 [Resource{{ part.fullname }}{{ texture.name }}]
+                {% if texture.name == "Diffuse" or texture.name.startswith("Glow") or texture.name.startswith("WengineFx") %}
+                    color_space = sRGB
+                {% elif texture.name in ["LightMap", "MaterialMap", "NormalMap"] %}
+                    color_space = Linear
+                {% endif %}
                 filename = {{ part.fullname }}{{ texture.name }}{{ texture.extension }}
+
+                [Filter{{ texture.fullname }}]
+                match_dhash = {{ texture.dhash }}
+                {% if texture.format %}
+                    match_format = {{ texture.format }}
+                {% endif %}
             {% endfor %}
         {% endfor %}
     {% endfor %}
