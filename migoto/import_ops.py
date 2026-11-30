@@ -1445,10 +1445,11 @@ class ImportXXMIDump(Operator, ImportHelper, IOOBJOrientationHelper):
                     ib_paths = list(zip(ib_bin_paths, ib_paths))
                     vb_paths = list(zip(vb_bin_paths, vb_paths))
                 else:
-                    self.report(
-                        {"WARNING"},
-                        "Corresponding .buf files not found - using .txt files",
-                    )
+                    if not self.simple_mode:
+                        self.report(
+                            {"WARNING"},
+                            "Corresponding .buf files not found - using .txt files",
+                        )
                     use_bin = False
 
             pose_path = None
