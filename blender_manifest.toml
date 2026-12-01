@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "xxmitools"
-version = "1.8.8"
+version = "1.8.9"
 name = "XXMI Tools"
 tagline = "Import 3DMigoto and XXMI dumps and export mods"
 maintainer = "Satan1c"
