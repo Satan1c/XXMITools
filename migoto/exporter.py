@@ -467,18 +467,8 @@ class ModExporter:
                             "Please add vertex groups to the mesh if you intend for it to be rendered. "
                         ),
                     )
-                max_groups: int = sem.format.get_num_values()
-                for vertex in mesh.vertices:
-                    if len(vertex.groups) > max_groups:
-                        self.operator.report(
-                            {"WARNING"},
-                            (
-                                f"Mesh({obj.name}) has some vertex with more VGs than the amount supported by the buffer format ({max_groups}). "
-                                "Please remove the extra groups from the vertex or use to clean up the weights(limit total plus normalization). "
-                                "Alternatively you can enable normalize weights to format(Ignore this warning if you already have it enabled)"
-                            ),
-                        )
-                        break
+            if abs_enum == Semantic.Blendindices:
+                self.warn_limited_vertex_groups(obj, mesh, sem.get_num_values())
         # At the moment these errors made the UV layers and vertex colors mandatory to export
         # in the future we might want to make them optional or auto generate them
         if len(missing_uvs) > 0:
@@ -490,6 +480,24 @@ class ModExporter:
             raise Fatal(
                 f"Mesh({obj.name}) is missing the following vertex colors: {', '.join(missing_colors)}. "
                 f"Please add them to the mesh before exporting."
+            )
+
+    def warn_limited_vertex_groups(
+        self, obj: Object, mesh: Mesh, max_groups: int
+    ) -> None:
+        group_counts = numpy.fromiter(
+            (len(vertex.groups) for vertex in mesh.vertices),
+            dtype=numpy.int64,
+            count=len(mesh.vertices),
+        )
+        limited = int(numpy.count_nonzero(group_counts > max_groups))
+        if limited:
+            self.operator.report(
+                {"WARNING"},
+                (
+                    f"Mesh({obj.name}) has {limited} vertices with more VGs than the amount supported by the buffer format ({max_groups}). "
+                    "Only the strongest groups are kept."
+                ),
             )
 
     def generate_ini(

@@ -328,6 +328,34 @@ class BlenderDataExtractor:
 
         return index_data
 
+    @staticmethod
+    def get_group_data(
+        vertex_groups: list, num_vgs: int, dtype: DTypeLike, weights: bool
+    ) -> NDArray:
+        """Top `num_vgs` groups per vertex (already sorted by weight), zero padded.
+
+        Weights of vertices that lost groups are renormalised to sum to 1;
+        the other vertices keep their weights untouched.
+        """
+        attribute = attrgetter("weight" if weights else "group")
+        data = numpy.array(
+            [
+                [attribute(vg) for vg in groups[:num_vgs]]
+                + [0] * (num_vgs - len(groups))
+                for groups in vertex_groups
+            ],
+            dtype=numpy.float64 if weights else dtype,
+        )
+        if not weights:
+            return data
+
+        limited = numpy.array([len(groups) > num_vgs for groups in vertex_groups])
+        if limited.any():
+            sums = data[limited].sum(axis=1, keepdims=True)
+            data[limited] /= numpy.where(sums == 0, 1.0, sums)
+
+        return data.astype(dtype)
+
     def get_vertex_data(self, mesh: Mesh, proxy_layout: BufferLayout) -> NumpyBuffer:
         start_time = time.time()
 
@@ -368,27 +396,13 @@ class BlenderDataExtractor:
                     numpy_type[0] if isinstance(numpy_type, tuple) else numpy_type
                 )
                 num_vgs: int = buffer_semantic.get_num_values()
-                data = numpy.array(
-                    [
-                        [vg.group for vg in groups[:num_vgs]]
-                        + [0] * (num_vgs - len(groups))
-                        for groups in vertex_groups
-                    ],
-                    dtype=dtype,
-                )
+                data = self.get_group_data(vertex_groups, num_vgs, dtype, False)
             elif semantic == Semantic.Blendweights:
                 dtype: DTypeLike = (
                     numpy_type[0] if isinstance(numpy_type, tuple) else numpy_type
                 )
                 num_vgs: int = buffer_semantic.get_num_values()
-                data = numpy.array(
-                    [
-                        [vg.weight for vg in groups[:num_vgs]]
-                        + [0] * (num_vgs - len(groups))
-                        for groups in vertex_groups
-                    ],
-                    dtype=dtype,
-                )
+                data = self.get_group_data(vertex_groups, num_vgs, dtype, True)
             elif semantic == Semantic.Attribute:
                 data = self.fetch_data(
                     mesh.attributes[semantic.name].data, "color", numpy_type, size
